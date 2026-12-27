@@ -91,7 +91,7 @@ export class IuiSpaceView extends IuiNode {
     const { camera = new IuiCamera(), children = [], ...rest } = options;
     const notify = () => this.changed("paint");
     this.camera = camera;
-    camera.onChange = notify;
+    camera.onChange(notify);
     this.world = new (class extends IuiSpaceGroup {
       protected override onDescendantChange(): void {
         notify();
@@ -152,7 +152,9 @@ export class IuiSpaceView extends IuiNode {
       } else if (node instanceof IuiSprite) {
         const spot = camera.projectSeen(iuiMatrix4Apply(seen, { x: 0, y: 0, z: 0 }));
         if (!spot) return;
-        const size = (node.sized ? spot.scale : 1) * node.scaleX;
+        const [o, unit] = [{ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }].map((point) => iuiMatrix4Apply(world, point)) as [IuiVec3, IuiVec3];
+        const stretch = Math.hypot(unit.x - o.x, unit.y - o.y, unit.z - o.z) * Math.sign(node.scaleX);
+        const size = (node.sized ? spot.scale : 1) * stretch;
         const draw = (surface: IuiSurface) =>
           iuiWithGroup(surface, { matrix: [size, 0, 0, size, spot.x, spot.y], opacity, isolate: true }, () => node.content.draw(surface));
         pieces.push({ layer, depth: spot.depth, node, outline: null, draw });

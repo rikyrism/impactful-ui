@@ -42,6 +42,13 @@ export class IuiCssSpace {
 
   /** Moves an element into the space and ties it to a node. */
   attach(element: HTMLElement, node: IuiSpaceNode): this {
+    const known = this.#items.get(element);
+    if (known) {
+      // It already left its place, which has to stay remembered.
+      known.node = node;
+      this.update();
+      return this;
+    }
     const { parentNode: parent, nextSibling: next } = element;
     this.#items.set(element, { node, style: element.getAttribute("style"), parent, next, last: "" });
     Object.assign(element.style, { position: "absolute", left: "0", top: "0", margin: "0", transformOrigin: "50% 50%" });

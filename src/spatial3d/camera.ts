@@ -37,8 +37,7 @@ export class IuiCamera implements IuiReactive {
   declare flat: boolean;
   declare zoom: number;
   readonly [IUI_VALUES]: Record<string, unknown> = {};
-  /** @internal */
-  onChange: (() => void) | null = null;
+  #watchers = new Set<() => void>();
   #world: IuiMatrix4 | null = null;
   #view: IuiMatrix4 | null = null;
 
@@ -49,7 +48,13 @@ export class IuiCamera implements IuiReactive {
   changed(): void {
     this.#world = null;
     this.#view = null;
-    this.onChange?.();
+    for (const run of [...this.#watchers]) run();
+  }
+
+  /** Calls `run` after every change. Several views may look through one camera. */
+  onChange(run: () => void): () => void {
+    this.#watchers.add(run);
+    return () => void this.#watchers.delete(run);
   }
 
   get position(): IuiVec3 {

@@ -106,6 +106,9 @@ export class IuiWebglSpace {
     if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
       canvas.width = pixelWidth;
       canvas.height = pixelHeight;
+      // Without a size from CSS, the element would grow with its pixels, and again next time.
+      if (Math.abs(canvas.clientWidth - width) > 1 && canvas.clientWidth > 0) canvas.style.width = `${width}px`;
+      if (Math.abs(canvas.clientHeight - height) > 1 && canvas.clientHeight > 0) canvas.style.height = `${height}px`;
     }
     const program = (this.#program ??= this.#compile());
     gl.viewport(0, 0, pixelWidth, pixelHeight);
