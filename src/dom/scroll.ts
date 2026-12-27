@@ -2,7 +2,7 @@ import { iuiHasDom } from "../core/env.ts";
 import { IuiError } from "../core/errors.ts";
 import { type IuiReadable, iuiSignal } from "../core/signal.ts";
 import { type IuiScheduler, iuiDefaultScheduler } from "../core/scheduler.ts";
-import { iuiOwn } from "../core/scope.ts";
+import { iuiOwned } from "../core/scope.ts";
 import { iuiClamp } from "../core/math.ts";
 import { IuiScrubber, type IuiScrubbable } from "../timeline/scrubber.ts";
 import type { IuiTimeline } from "../timeline/timeline.ts";
@@ -112,8 +112,19 @@ export function iuiScrollLink(options: IuiScrollOptions = {}): IuiScrollLink {
   source.addEventListener("scroll", request, { passive: true });
   page.addEventListener("resize", request, { passive: true });
   const observer = typeof page.ResizeObserver === "function" ? new page.ResizeObserver(request) : null;
-  for (const element of [target, scroller]) if (element) observer?.observe(element);
-  const dispose = () => {
+  const watch = () => {
+    // A scrolling box keeps its own size when its content grows, so the content is watched as well.
+    for (const element of [target, scroller, ...(container?.children ?? [])]) if (element) observer?.observe(element);
+  };
+  watch();
+  const arrivals = container
+    ? new page.MutationObserver(() => {
+        watch();
+        request();
+      })
+    : null;
+  if (container) arrivals?.observe(container, { childList: true });
+  const dispose = iuiOwned(() => {
     cancel?.();
     cancel = null;
     for (const scrubber of driven) scrubber.dispose();
@@ -121,8 +132,8 @@ export function iuiScrollLink(options: IuiScrollOptions = {}): IuiScrollLink {
     source.removeEventListener("scroll", request);
     page.removeEventListener("resize", request);
     observer?.disconnect();
-  };
-  iuiOwn(dispose);
+    arrivals?.disconnect();
+  });
   const link: IuiScrollLink = {
     progress,
     drive(subject, { halfLife = 0 } = {}) {
@@ -152,9 +163,10 @@ export function iuiWhenVisible(element: Element, enter: () => void | (() => void
   const { amount = 0, margin = "0px", once = false } = options;
   let leave: void | (() => void);
   let inside = false;
+  let stopped = false;
   if (typeof IntersectionObserver !== "function") {
     leave = enter();
-    return () => leave?.();
+    return iuiOwned(() => leave?.());
   }
   const share = iuiClamp(amount, 0, 1);
   const observer = new IntersectionObserver(
@@ -168,6 +180,7 @@ export function iuiWhenVisible(element: Element, enter: () => void | (() => void
       if (visible) {
         leave = enter();
         if (once) observer.disconnect();
+        if (stopped) leave?.();
       } else {
         leave?.();
         leave = undefined;
@@ -176,13 +189,12 @@ export function iuiWhenVisible(element: Element, enter: () => void | (() => void
     { rootMargin: margin, threshold: share === 0 ? [0] : Array.from({ length: 21 }, (_, i) => i / 20).concat(share) },
   );
   observer.observe(element);
-  const stop = () => {
+  return iuiOwned(() => {
+    stopped = true;
     observer.disconnect();
     if (inside) leave?.();
     inside = false;
-  };
-  iuiOwn(stop);
-  return stop;
+  });
 }
 
 /** Plays a timeline only while its element is on screen, which saves power on long pages. */

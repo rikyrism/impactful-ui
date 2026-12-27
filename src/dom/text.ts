@@ -1,5 +1,5 @@
 import { IuiError } from "../core/errors.ts";
-import { iuiOwn } from "../core/scope.ts";
+import { iuiOwned } from "../core/scope.ts";
 import { iuiGraphemes } from "../scene2d/text.ts";
 
 export interface IuiSplitText {
@@ -19,6 +19,14 @@ export function iuiWordsOf(text: string): string[] {
   return text.match(/\s+|\S+/gu) ?? [];
 }
 
+/** Text as it is heard: a line break or a block in between separates words like a space does. */
+function readAloud(node: Node): string {
+  if (node.nodeType === 3) return (node as Text).data;
+  if (node.nodeType !== 1 || /^(?:script|style)$/i.test(node.nodeName)) return "";
+  const text = [...node.childNodes].map(readAloud).join("");
+  return node.nodeName === "BR" || !/^(?:inline|contents|none)/.test(getComputedStyle(node as Element).display) ? ` ${text} ` : text;
+}
+
 /**
  * Wraps words or letters in elements, so they can be animated one by one. Links and
  * emphasis inside stay in place. Screen readers still hear one text instead of pieces.
@@ -28,7 +36,7 @@ export function iuiSplitText(element: HTMLElement, by: "word" | "letter" = "word
   const page = element.ownerDocument;
   const parts: HTMLElement[] = [];
   const undo: (() => void)[] = [];
-  const spokenText = element.textContent ?? "";
+  const spokenText = readAloud(element).replace(/\s+/g, " ").trim();
   const piece = (text: string, kind: string) => {
     const span = page.createElement("span");
     span.style.display = "inline-block";
@@ -84,11 +92,10 @@ export function iuiSplitText(element: HTMLElement, by: "word" | "letter" = "word
     });
   }
   element.dataset.iuiSplit = by;
-  const revert = () => {
+  const revert = iuiOwned(() => {
     for (const step of undo.splice(0).reverse()) step();
     delete element.dataset.iuiSplit;
-  };
-  iuiOwn(revert);
+  });
   return {
     parts,
     lines() {

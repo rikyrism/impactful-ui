@@ -1,35 +1,39 @@
 import { iuiClamp } from "../core/math.ts";
 import type { IuiPoint } from "../core/matrix.ts";
-import { iuiOwn } from "../core/scope.ts";
+import { iuiOwned } from "../core/scope.ts";
 import type { IuiScheduler } from "../core/scheduler.ts";
 import { iuiMotionGuard } from "../craft/preference.ts";
-import { type IuiBounds, iuiRubberBand } from "../physics/bounds.ts";
+import { type IuiBounds, iuiRubberBand, iuiRubberBandInverse } from "../physics/bounds.ts";
 import { IuiMover } from "../physics/mover.ts";
 import { IuiVelocityTracker } from "../physics/velocity.ts";
 
-/** Calls `start` when a mouse or pen comes over the element. Touch is left out, since it cannot hover. */
+/** Calls `start` when a mouse or pen comes over the element, and what it returns once that is over. Touch is left out, since it cannot hover. */
 export function iuiOnHover(element: Element, start: (event: PointerEvent) => void | ((event: PointerEvent) => void)): () => void {
   let end: void | ((event: PointerEvent) => void);
-  let inside = false;
+  let inside: PointerEvent | null = null;
+  let stopped = false;
   const enter = (event: Event) => {
     const pointer = event as PointerEvent;
     if (pointer.pointerType === "touch" || inside) return;
-    inside = true;
+    inside = pointer;
     end = start(pointer);
+    if (stopped) leave(pointer);
   };
   const leave = (event: Event) => {
     if (!inside) return;
-    inside = false;
-    end?.(event as PointerEvent);
+    inside = null;
+    const run = end;
+    end = undefined;
+    run?.(event as PointerEvent);
   };
   element.addEventListener("pointerenter", enter);
   element.addEventListener("pointerleave", leave);
-  const stop = () => {
+  return iuiOwned(() => {
+    stopped = true;
     element.removeEventListener("pointerenter", enter);
     element.removeEventListener("pointerleave", leave);
-  };
-  iuiOwn(stop);
-  return stop;
+    if (inside && end) leave(inside);
+  });
 }
 
 export interface IuiPan extends IuiPoint {
@@ -48,6 +52,8 @@ export interface IuiPanOptions {
   onDown?: (event: PointerEvent) => void;
   /** The pointer was let go without having moved. */
   onTap?: (event: PointerEvent) => void;
+  /** The press ended as neither a tap nor a pan: it went the other way, or the page took it for scrolling. */
+  onMiss?: (event: PointerEvent) => void;
   onStart?: (pan: IuiPan) => void;
   onMove?: (pan: IuiPan) => void;
   /** `cancelled` is true when the system took the pointer away. */
@@ -59,6 +65,7 @@ export function iuiOnPan(element: HTMLElement | SVGElement, options: IuiPanOptio
   const { threshold = 3, axis } = options;
   const page = element.ownerDocument.defaultView!;
   let release: (() => void) | null = null;
+  let stopped = false;
   const touchAction = element.style.touchAction;
   element.style.touchAction = axis === "x" ? "pan-y" : axis === "y" ? "pan-x" : "none";
   const down = (raw: Event) => {
@@ -69,6 +76,7 @@ export function iuiOnPan(element: HTMLElement | SVGElement, options: IuiPanOptio
     const [startX, startY] = [press.clientX, press.clientY];
     const speed = { x: new IuiVelocityTracker(), y: new IuiVelocityTracker() };
     let active = false;
+    let strayed = false;
     const track = (event: PointerEvent): IuiPan => {
       speed.x.add(event.timeStamp, event.clientX);
       speed.y.add(event.timeStamp, event.clientY);
@@ -82,21 +90,24 @@ export function iuiOnPan(element: HTMLElement | SVGElement, options: IuiPanOptio
     };
     track(press);
     options.onDown?.(press);
+    if (stopped) return;
     const move = (event: PointerEvent) => {
       if (event.pointerId !== press.pointerId) return;
       const pan = track(event);
       if (!active) {
         const far = axis ? Math.abs(pan.offset[axis]) : Math.hypot(pan.offset.x, pan.offset.y);
+        strayed ||= Math.hypot(pan.offset.x, pan.offset.y) >= threshold;
         if (far < threshold) return;
         active = true;
         options.onStart?.(pan);
+        if (stopped) return;
       }
       options.onMove?.(pan);
     };
     const finish = (event: PointerEvent) => {
       if (event.pointerId !== press.pointerId) return;
       release?.();
-      if (!active) return options.onTap?.(event);
+      if (!active) return strayed || event.type === "pointercancel" ? options.onMiss?.(event) : options.onTap?.(event);
       // The click that follows belongs to the pan, not to a button below.
       const swallow = (click: Event) => {
         click.preventDefault();
@@ -122,13 +133,12 @@ export function iuiOnPan(element: HTMLElement | SVGElement, options: IuiPanOptio
     };
   };
   element.addEventListener("pointerdown", down as EventListener);
-  const stop = () => {
+  return iuiOwned(() => {
+    stopped = true;
     release?.();
     element.removeEventListener("pointerdown", down as EventListener);
     element.style.touchAction = touchAction;
-  };
-  iuiOwn(stop);
-  return stop;
+  });
 }
 
 export interface IuiDragElementOptions {
@@ -178,6 +188,15 @@ export function iuiDragElement(element: HTMLElement, options: IuiDragElementOpti
       y: range(frame.top - own.top + movers.y.value, frame.bottom - own.bottom + movers.y.value),
     };
   };
+  const share = iuiClamp(give, 0, 1);
+  /** Holding it still may have stopped a return that was under way. */
+  const resume = () => {
+    limits = readLimits();
+    for (const name of axes) {
+      if (home) movers[name].to(0);
+      else movers[name].release({ velocity: 0, bounds: limits[name] ?? {} });
+    }
+  };
   const stops = axes.flatMap((name) => [
     movers[name].onChange(draw),
     movers[name].onSettle(() => {
@@ -192,20 +211,16 @@ export function iuiDragElement(element: HTMLElement, options: IuiDragElementOpti
         for (const name of axes) movers[name].stop();
       },
       onStart: ({ offset: far }) => {
-        origin = { x: movers.x.value - far.x, y: movers.y.value - far.y };
         limits = readLimits();
+        // Beyond a limit it shows less than the pointer moved, so the way back has to be undone first.
+        const held = (name: "x" | "y") => iuiRubberBandInverse(movers[name].value, limits[name] ?? {}, share) - far[name];
+        origin = { x: held("x"), y: held("y") };
       },
       onMove: ({ offset: far }) => {
-        for (const name of axes) movers[name].jump(iuiRubberBand(origin[name] + far[name], limits[name] ?? {}, iuiClamp(give, 0, 1)));
+        for (const name of axes) movers[name].jump(iuiRubberBand(origin[name] + far[name], limits[name] ?? {}, share));
       },
-      onTap: () => {
-        // Holding it still may have stopped a return that was under way.
-        limits = readLimits();
-        for (const name of axes) {
-          if (home) movers[name].to(0);
-          else movers[name].release({ velocity: 0, bounds: limits[name] ?? {} });
-        }
-      },
+      onTap: resume,
+      onMiss: resume,
       onEnd: ({ velocity }, cancelled) => {
         settling = axes.length;
         const coasts = inertia && !cancelled && iuiMotionGuard.plan("drag").inertia;
@@ -217,13 +232,12 @@ export function iuiDragElement(element: HTMLElement, options: IuiDragElementOpti
       },
     }),
   );
-  const dispose = () => {
+  const dispose = iuiOwned(() => {
     for (const stop of stops.splice(0)) stop();
     movers.x.dispose();
     movers.y.dispose();
     element.style.translate = before;
-  };
-  iuiOwn(dispose);
+  });
   return {
     get offset() {
       return offset();
