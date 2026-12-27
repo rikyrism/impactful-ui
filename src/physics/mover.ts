@@ -1,6 +1,6 @@
 import { IuiEmitter } from "../core/events.ts";
 import { type IuiScheduler, iuiDefaultScheduler } from "../core/scheduler.ts";
-import { iuiOwn } from "../core/scope.ts";
+import { type IuiScope, iuiCurrentScope, iuiOwn } from "../core/scope.ts";
 import { type IuiGlideOptions, iuiGlideMotion } from "./glide.ts";
 import { type IuiInertiaOptions, iuiInertiaMotion } from "./inertia.ts";
 import type { IuiMotion } from "./motion.ts";
@@ -30,12 +30,15 @@ export class IuiMover {
   #motion: IuiMotion | null = null;
   #startedAt = 0;
   #stopTick: (() => void) | null = null;
+  #scope: IuiScope | null;
+  #forget: () => void;
 
   constructor(value = 0, options: IuiMoverOptions = {}) {
     this.#value = value;
     this.#scheduler = options.scheduler ?? iuiDefaultScheduler();
     this.spring = options.spring ?? {};
-    iuiOwn(() => this.dispose());
+    this.#scope = iuiCurrentScope();
+    this.#forget = iuiOwn(() => this.dispose());
   }
 
   get value(): number {
@@ -82,6 +85,8 @@ export class IuiMover {
 
   /** Starts any movement from the present state. */
   run(build: (from: number, velocity: number) => IuiMotion): this {
+    // Late callbacks must not bring something back to life whose owner is gone.
+    if (this.#scope?.isDisposed) return this;
     const motion = build(this.#value, this.#velocity);
     this.#motion = motion;
     this.#startedAt = this.#scheduler.time;
@@ -118,6 +123,7 @@ export class IuiMover {
   }
 
   dispose(): void {
+    this.#forget();
     this.stop();
     this.#events.clear();
   }

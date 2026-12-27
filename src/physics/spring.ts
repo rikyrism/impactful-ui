@@ -95,7 +95,7 @@ export function iuiSpringMotion(options: IuiSpringMotionOptions): IuiMotion {
 
   const speed = Math.sqrt(stiffness / mass);
   const ratio = damping / (2 * Math.sqrt(stiffness * mass));
-  const limit = Math.max(Math.abs(x0), Math.abs(v0) / speed) * (options.precision ?? 0.0005);
+  const limit = Math.max(Math.abs(x0), Math.abs(v0) / (speed * Math.max(1, 2 * ratio))) * (options.precision ?? 0.0005);
 
   let offset: (t: number) => number;
   let rate: (t: number) => number;
