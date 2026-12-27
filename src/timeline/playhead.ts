@@ -41,7 +41,7 @@ export function iuiLocate(shape: IuiPlaybackShape, time: number): IuiPlayhead {
   if (cycle > 0 && total > 0) {
     iteration = Math.min(shape.repeat, Math.floor((t / cycle) * (1 + 1e-15) + 1e-12));
   }
-  const elapsed = Math.min(shape.duration, Math.max(0, iuiTidyTime(t - iteration * cycle)));
+  const elapsed = Math.min(shape.duration, Math.max(0, iteration === 0 ? t : iuiTidyTime(t - iteration * cycle)));
   const backward = shape.reversed !== (shape.alternate && iteration % 2 === 1);
   return { iteration, elapsed, local: backward ? shape.duration - elapsed : elapsed, backward };
 }
