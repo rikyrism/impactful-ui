@@ -40,6 +40,7 @@ test("commands answer with the same facts as the library", async () => {
   assert.equal((await data("vector", "morph", "M0 0H10", "M0 10H10", "--steps", "3")).length, 3);
   assert.equal((await data("spatial3d", "layout", "ring", "--count", "6")).length, 6);
   assert.ok(Math.abs((await data("math-anim", "integrate", "x^2", "--from", "0", "--to", "3")) - 9) < 1e-6);
+  assert.ok(Math.abs((await data("math-anim", "integrate", "x", "--from", "-2", "--to", "-1")) + 1.5) < 1e-9);
   assert.match((await runCli(["math-anim", "plot", "1/x"])).output, /^<svg/);
   assert.match((await runCli(["craft", "theme", "--accent", "#0f766e"])).output, /--iui-accent/);
   assert.equal((await runCli(["craft", "contrast", "#999", "#fff"])).code, 2);

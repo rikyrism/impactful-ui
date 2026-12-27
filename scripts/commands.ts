@@ -454,6 +454,19 @@ function help(name?: string): string {
   ].join("\n");
 }
 
+/** Ties negative numbers to their flag, since `--from -20` would otherwise look like two flags. */
+function joinNegatives(args: readonly string[]): string[] {
+  const result: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const [word, next] = [args[i]!, args[i + 1]];
+    if (/^--[a-z][\w-]*$/.test(word) && next !== undefined && /^-\.?\d/.test(next)) {
+      result.push(`${word}=${next}`);
+      i++;
+    } else result.push(word);
+  }
+  return result;
+}
+
 /** Runs one command line. Kept apart from the process so that tests can call it. */
 export async function runCli(args: readonly string[]): Promise<{ output: string; code: number; isError: boolean }> {
   try {
@@ -469,7 +482,7 @@ export async function runCli(args: readonly string[]): Promise<{ output: string;
     if (!only && !Object.hasOwn(actions, word)) return fail(`${name} has no "${word}"\n\n${help(name)}`);
     const action = only ?? actions[word]!;
     const { values, positionals } = parseArgs({
-      args: only ? rest : after,
+      args: joinNegatives(only ? rest : after),
       allowPositionals: true,
       options: { json: { type: "boolean" }, ...Object.fromEntries((action.flags ?? []).map((flag) => [flag, { type: "string" as const }])) },
     });
