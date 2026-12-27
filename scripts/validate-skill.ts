@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { COMMANDS } from "./commands.ts";
+import { COMMANDS, runCli } from "./commands.ts";
 
 /**
  * Keeps the documents true: files they point to exist, commands and flags are real, names
@@ -68,6 +68,10 @@ for (const path of documents) {
       const flag = /^--([\w-]+)/.exec(word)?.[1];
       if (flag && !["json", "help", ...(action.flags ?? [])].includes(flag)) report(path, `shows the unknown flag --${flag} for "${name} ${second}"`);
     }
+    // Whatever reads or writes no file is run as it stands.
+    if (name === "audit" || /--out|\.\.\.|\.(?:mjs|js|json)\b/.test(line)) continue;
+    const { output, code } = await runCli(words.map((word) => word.replace(/^"|"$/g, "")));
+    if (code === 1) report(path, `shows a command that fails: ${line}: ${output.split("\n")[0]}`);
   }
   for (const [, language = "", code = ""] of text.matchAll(/^```(tsx?)\n([\s\S]*?)^```/gm)) {
     writeFileSync(`${samples}/${path.replace(/\W+/g, "-")}-${++sampleCount}.${language}`, `${code}\nexport {};\n`);
