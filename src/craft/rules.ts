@@ -714,7 +714,10 @@ export const IUI_AUDIT_RULES: readonly IuiAuditRule[] = [
     category: "quality",
     check: markup((element, report) => {
       const isControl = element.tag === "button" || (element.tag === "a" && element.attributes.has("href")) || element.attributes.get("role") === "button";
-      if (isControl && accessibleName(element)?.trim() === "") report(element.line, `<${element.tag}>`);
+      if (!isControl || accessibleName(element)?.trim() !== "") return;
+      // Hidden parts and templates with an id are filled by code before anyone sees them.
+      for (let up: MarkupElement | null = element; up; up = up.parent) if (up.attributes.has("hidden") || (up.tag === "template" && up.attributes.has("id"))) return;
+      report(element.line, `<${element.tag}>`);
     }),
   },
   {

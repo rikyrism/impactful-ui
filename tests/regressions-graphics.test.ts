@@ -153,6 +153,7 @@ test("the audit stays silent about what it cannot know", () => {
     ["a.vue", "<template><button><slot /></button><button><BaseLabel :text='t' /></button></template>"],
     ["a.tsx", 'const A = () => <><Label htmlFor="mail">Mail</Label><input id="mail"/><Label>Name<input/></Label></>;'],
     ["a.ts", "type X = Array<input>;"],
+    ["a.html", '<button hidden></button><template id="row"><button><b></b></button></template>'],
     ["a.css", ".s{border:1px solid}.s:focus-within{border-color:#06f}.s input{outline:none}"],
     ["a.tsx", 'const A = () => <div className="focus-within:ring-2"><input aria-label="s" className="outline-none"/></div>;'],
     ["a.css", ".a{transition:var(--t)}.b{transition:-webkit-transform .1s}.c{transition:inherit}.d{transition:0s}.e{transition:unset}"],
