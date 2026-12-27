@@ -171,7 +171,9 @@ function fromCorners(corners: { at: IuiPoint; into: IuiPoint; out: IuiPoint }[],
   const builder = new IuiPathBuilder().moveTo(first.x, first.y);
   for (let i = 1; i <= corners.length; i++) {
     const [a, b] = [corners[i - 1]!, corners[i % corners.length]!];
-    builder.bezierCurveTo(a.at.x + a.out.x, a.at.y + a.out.y, b.at.x + b.into.x, b.at.y + b.into.y, b.at.x, b.at.y);
+    // Written as a real line, so that corners between straight sides can be rounded later.
+    if (a.out.x === 0 && a.out.y === 0 && b.into.x === 0 && b.into.y === 0) builder.lineTo(b.at.x, b.at.y);
+    else builder.bezierCurveTo(a.at.x + a.out.x, a.at.y + a.out.y, b.at.x + b.into.x, b.at.y + b.into.y, b.at.x, b.at.y);
   }
   const path = builder.closePath().build();
   return backwards ? path.reverse() : path;

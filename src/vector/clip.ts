@@ -52,6 +52,7 @@ export interface IuiClipOptions {
 }
 
 /** Blend modes by the number the file format gives them. The ones missing here cannot be drawn. */
+const MOST_NESTINGS = 2000;
 const BLENDS = new Map<number, IuiBlend>(
   "normal multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion".split(" ").map((name, code) => [code, name as IuiBlend]),
 ).set(16, "add");
@@ -164,6 +165,7 @@ class Compiler implements ClipContext {
   #fonts = new Map<string, Json>();
   #letters = new Map<string, { width: number; outline: Track<IuiPath> }>();
   #fps: number;
+  #nestings = 0;
   #options: IuiClipOptions;
 
   constructor(source: Json, fps: number, options: IuiClipOptions) {
@@ -303,16 +305,22 @@ class Compiler implements ClipContext {
       this.warn(`composition "${id}" contains itself, which was cut off`);
       return null;
     }
+    // A small file can use compositions within compositions to ask for millions of layers.
+    if (++this.#nestings > MOST_NESTINGS) {
+      this.warn(`compositions are used more than ${MOST_NESTINGS} times, the rest stays invisible`);
+      return null;
+    }
     const paint = this.composition(asset.layers, [...open, id]);
+    const blends = asset.layers.some((layer) => num(record(layer).bm) !== 0);
     const ends = asset.layers.map((layer) => num(record(layer).op)).filter((end) => end > 0);
-    const end = ends.length > 0 ? Math.max(...ends) : Infinity;
+    const end = ends.reduce((latest, end) => Math.max(latest, end), 0) || Infinity;
     const [start, stretch] = [num(raw.st), num(raw.sr, 1) || 1];
     const remap = isRecord(raw.tm) ? compileNumber(raw.tm, 0, this) : null;
     const [width, height] = [num(raw.w, num(asset.w)), num(raw.h, num(asset.h))];
     const clip = width > 0 && height > 0 ? { path: iuiRectPath({ x: 0, y: 0, width, height }) } : null;
     return (surface, frame) => {
       const inner = remap ? Math.min(remap(frame) * this.#fps, end - 1e-3) : (frame - start) / stretch;
-      iuiWithGroup(surface, { clip }, () => paint(surface, inner));
+      iuiWithGroup(surface, { clip, blends }, () => paint(surface, inner));
     };
   }
 
