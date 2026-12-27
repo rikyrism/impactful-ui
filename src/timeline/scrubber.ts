@@ -24,14 +24,18 @@ export class IuiScrubber {
   #scheduler: IuiScheduler;
   #target: number;
   #value: number;
+  /** What the subject answered right after it was last moved. */
+  #shown: number;
   #stopTick: (() => void) | null = null;
+  #forget: () => void;
 
   constructor(subject: IuiScrubbable, options: IuiScrubberOptions = {}) {
     this.#subject = subject;
     this.#scheduler = options.scheduler ?? iuiDefaultScheduler();
     this.halfLife = Math.max(0, options.halfLife ?? 0);
-    this.#value = this.#target = iuiClamp(subject.progress, 0, 1);
-    iuiOwn(() => this.dispose());
+    this.#shown = subject.progress;
+    this.#value = this.#target = iuiClamp(this.#shown, 0, 1);
+    this.#forget = iuiOwn(() => this.dispose());
   }
 
   get value(): number {
@@ -45,6 +49,8 @@ export class IuiScrubber {
   /** Aims at a progress. The first call may pass `jump` to start there without gliding. */
   to(progress: number, options: { jump?: boolean } = {}): this {
     this.#target = iuiClamp(iuiAssertFinite(progress, "progress"), 0, 1);
+    // Somebody else may have moved the subject since, and it goes on from there.
+    if (this.#subject.progress !== this.#shown) this.#value = this.#shown = this.#subject.progress;
     if (options.jump) {
       this.#sleep();
       this.#apply(this.#target);
@@ -55,6 +61,7 @@ export class IuiScrubber {
   }
 
   dispose(): void {
+    this.#forget();
     this.#sleep();
   }
 
@@ -74,5 +81,6 @@ export class IuiScrubber {
     if (value === this.#value && value === this.#subject.progress) return;
     this.#value = value;
     this.#subject.progress = value;
+    this.#shown = this.#subject.progress;
   }
 }

@@ -28,10 +28,10 @@ const NUMERIC = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|[a-z]*)$/i;
 const RELATIVE = /^([+\-*])=\s*([+-]?(?:\d+\.?\d*|\.\d+))(%|[a-z]*)$/i;
 
 /** Applies `+=`, `-=` and `*=`, and lends the unit of the previous value to plain numbers. */
-export function iuiResolveValue(value: IuiValue, previous: IuiValue): IuiValue {
+export function iuiResolveValue(value: IuiValue, previous: IuiValue, lends = true): IuiValue {
   const before = NUMERIC.exec(String(previous).trim());
   if (typeof value === "number") {
-    return typeof previous === "string" && before?.[2] ? `${value}${before[2]}` : value;
+    return lends && typeof previous === "string" && before?.[2] ? `${value}${before[2]}` : value;
   }
   const change = RELATIVE.exec(value.trim());
   if (!change) return value;
@@ -49,8 +49,10 @@ export class IuiTweenClip implements IuiClip {
   #prepare: (value: IuiValue) => IuiValue;
   #mixers: IuiMixer<IuiValue>[] = [];
   #first: IuiValue = 0;
+  #lends: boolean;
 
-  constructor(start: number, segments: IuiSegment[], prepare: (value: IuiValue) => IuiValue) {
+  constructor(start: number, segments: IuiSegment[], prepare: (value: IuiValue) => IuiValue, lends = true) {
+    this.#lends = lends;
     this.start = start;
     this.#segments = segments;
     this.#prepare = prepare;
@@ -60,11 +62,11 @@ export class IuiTweenClip implements IuiClip {
   resolve(below: IuiValue): void {
     let previous = below;
     this.#mixers = this.#segments.map((segment, i) => {
-      const from = segment.from === undefined ? previous : this.#prepare(iuiResolveValue(segment.from, previous));
+      const from = segment.from === undefined ? previous : this.#prepare(iuiResolveValue(segment.from, previous, this.#lends));
       if (i === 0) this.#first = from;
       previous = from;
       const legs = segment.path.map((stop) => {
-        const to = stop === undefined ? below : this.#prepare(iuiResolveValue(stop, previous));
+        const to = stop === undefined ? below : this.#prepare(iuiResolveValue(stop, previous, this.#lends));
         const leg = iuiMix(previous, to);
         previous = to;
         return leg;
@@ -111,6 +113,11 @@ export class IuiLane {
 
   get hasFrom(): boolean {
     return this.#clips[0]?.hasFrom ?? false;
+  }
+
+  /** Whether a plain number takes over the unit that was there before. */
+  get lends(): boolean {
+    return !this.adapter.isUnitless?.(this.key);
   }
 
   prepare = (value: IuiValue): IuiValue => this.adapter.prepare?.(this.target, this.key, value) ?? value;

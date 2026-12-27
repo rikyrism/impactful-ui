@@ -16,6 +16,8 @@ export interface IuiTargetAdapter<T extends object = object> {
   write(target: T, key: string, value: IuiValue): void;
   /** Adds missing units and similar. Runs once per authored value. */
   prepare?(target: T, key: string, value: IuiValue): IuiValue;
+  /** True for properties in which a plain number has a meaning of its own, so it never borrows a unit. */
+  isUnitless?(key: string): boolean;
   /** Runs once after all properties of a target were written in a frame. */
   flush?(target: T): void;
 }
@@ -125,6 +127,9 @@ function composeTransform({ parts, base }: TransformState): string {
   return (text + base).trim();
 }
 
+/** Path data is an attribute: as a style it would need another notation. */
+const isStyle = (element: StyledElement, key: string) => key.startsWith("--") || (key !== "d" && key in element.style);
+
 const elementAdapter: IuiTargetAdapter<StyledElement> = {
   accepts: (target): target is StyledElement => isElement(target),
 
@@ -154,7 +159,7 @@ const elementAdapter: IuiTargetAdapter<StyledElement> = {
         },
       };
     }
-    if (key.startsWith("--") || key in element.style) {
+    if (isStyle(element, key)) {
       const name = dashed(key);
       const inline = element.style.getPropertyValue(name);
       const priority = element.style.getPropertyPriority(name);
@@ -181,15 +186,19 @@ const elementAdapter: IuiTargetAdapter<StyledElement> = {
     return objectAdapter.capture(element, key);
   },
 
+  isUnitless: (key) => UNITLESS.has(key),
+
   prepare(element, key, value) {
     if (typeof value !== "number" || TRANSFORM_PARTS.has(key)) return value;
-    if (key.startsWith("--") || UNITLESS.has(key) || !(key in element.style)) return value;
+    // Read back, a line height is always a length, and only two lengths can be mixed.
+    if (key === "lineHeight") return `${value * Number.parseFloat(getComputedStyle(element).fontSize)}px`;
+    if (key.startsWith("--") || UNITLESS.has(key) || !isStyle(element, key)) return value;
     return `${value}px`;
   },
 
   write(element, key, value) {
     if (TRANSFORM_PARTS.has(key)) transforms.get(element)?.parts.set(key, value);
-    else if (key.startsWith("--") || key in element.style) element.style.setProperty(dashed(key), String(value));
+    else if (isStyle(element, key)) element.style.setProperty(dashed(key), String(value));
     else if (element.hasAttribute(key) || !(key in element)) element.setAttribute(key, String(value));
     else objectAdapter.write(element, key, value);
   },

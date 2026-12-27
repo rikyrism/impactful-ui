@@ -1,7 +1,7 @@
 import { IuiError, iuiAssertFinite, iuiReportError } from "../core/errors.ts";
 import { IuiEmitter } from "../core/events.ts";
 import { type IuiScheduler, iuiDefaultScheduler } from "../core/scheduler.ts";
-import { iuiOwn } from "../core/scope.ts";
+import { iuiCurrentScope } from "../core/scope.ts";
 import { type IuiEaseInput, iuiResolveEase } from "./easing.ts";
 import { type IuiProperties, iuiAssertDuration, iuiBuildSegments } from "./keyframes.ts";
 import {
@@ -135,7 +135,10 @@ export class IuiTimeline {
   #anchorClock = 0;
   #revision = 0;
   #primed = false;
-  #outcome: { promise: Promise<boolean>; resolve: (completed: boolean) => void } | null = null;
+  #primeRevision = 0;
+  #outcome: { promise: Promise<boolean>; resolve: (completed: boolean) => void; done: boolean } | null = null;
+  #scope = iuiCurrentScope();
+  #forget: () => void = () => {};
 
   constructor(options: IuiTimelineOptions = {}) {
     const repeat = options.repeat ?? 0;
@@ -156,7 +159,7 @@ export class IuiTimeline {
       alternate: options.alternate ?? false,
       reversed: options.reversed ?? false,
     };
-    iuiOwn(() => this.stop());
+    this.#own();
   }
 
   // Building
@@ -182,7 +185,10 @@ export class IuiTimeline {
     return this.#insert({ kind: "call", at: start, end: start, run });
   }
 
-  /** Stops playback at this point until `play()` or `reverse()` is called. */
+  /**
+   * Stops playback at this point until `play()` or `reverse()` is called. A timeline that
+   * stands on the point already passes it, so a pause at 0 needs a delay before it.
+   */
   pauseAt(at?: IuiPosition): this {
     const start = this.#position(at);
     return this.#insert({ kind: "pause", at: start, end: start });
@@ -208,9 +214,9 @@ export class IuiTimeline {
     for (let node: IuiTimeline | null = this; node; node = node.#parent) {
       if (node === timeline) throw new IuiError("cycle", "a timeline cannot contain itself");
     }
-    const start = iuiTidyTime(this.#position(at) + timeline.#delay);
-    timeline.stop();
-    timeline.#dropLanes();
+    const start = iuiTidyTime(this.#position(at) + timeline.#delay / timeline.#rate);
+    // Whatever it has shown so far is taken back, since the parent decides from now on.
+    timeline.revert();
     timeline.#parent = this;
     return this.#insert({ kind: "timeline", at: start, end: start, timeline });
   }
@@ -270,13 +276,14 @@ export class IuiTimeline {
   get progress(): number {
     const total = this.totalDuration;
     if (total === Infinity) return 0;
-    return total === 0 ? (this.#time >= 0 ? 1 : 0) : Math.max(0, this.#time) / total;
+    return total === 0 ? (this.#time >= 0 ? 1 : 0) : Math.min(1, Math.max(0, this.#time) / total);
   }
 
   set progress(value: number) {
     iuiAssertFinite(value, "progress");
-    const total = this.totalDuration;
-    this.seek(Math.min(1, Math.max(0, value)) * (total === Infinity ? this.duration : total));
+    if (this.totalDuration < Infinity) this.seek(Math.min(1, Math.max(0, value)) * this.totalDuration);
+    else if (value >= 1) this.#seekPassEnd();
+    else this.seek(Math.max(0, value) * this.#passLength());
   }
 
   get playhead(): IuiPlayhead {
@@ -294,9 +301,13 @@ export class IuiTimeline {
 
   set rate(value: number) {
     if (!(value > 0) || !Number.isFinite(value)) throw new IuiError("invalid-argument", "rate must be above zero");
+    const parent = this.#parent;
+    const child = (parent ? parent.#children : []).find((entry) => entry.kind === "timeline" && entry.timeline === this);
+    // The delay plays at the same speed as the rest.
+    if (child) child.at = iuiTidyTime(child.at + this.#delay / value - this.#delay / this.#rate);
     this.#rate = value;
     this.#anchor();
-    if (this.#parent) this.#parent.#invalidate();
+    if (parent) parent.#invalidate();
   }
 
   labelTime(name: string): number | undefined {
@@ -314,11 +325,12 @@ export class IuiTimeline {
 
   /** Resolves when playback ends: `true` at the end, `false` if it was stopped or rewound. */
   get finished(): Promise<boolean> {
+    if (this.#scope?.isDisposed) return Promise.resolve(false);
     if (!this.#outcome) {
       let resolve!: (completed: boolean) => void;
       const promise = new Promise<boolean>((done) => (resolve = done));
-      this.#outcome = { promise, resolve };
-      if (!this.isPlaying && this.totalDuration > 0 && this.#time >= this.totalDuration) resolve(true);
+      this.#outcome = { promise, resolve, done: false };
+      if (!this.isPlaying && this.totalDuration > 0 && this.#time >= this.totalDuration) this.#settle(true);
     }
     return this.#outcome.promise;
   }
@@ -354,7 +366,7 @@ export class IuiTimeline {
     this.#rank = iuiNextRank();
     this.#time = 0 - this.#delay;
     this.#delivered = 0;
-    if (this.#time === 0) this.#render(0);
+    this.#render(this.#time);
     return this.#start(1);
   }
 
@@ -364,6 +376,7 @@ export class IuiTimeline {
     iuiAssertFinite(time, "time");
     this.#rank = iuiNextRank();
     this.#revision++;
+    if (this.#outcome?.done && time < this.totalDuration) this.#outcome = null;
     this.#advance(Math.max(-this.#delay, time), options.silent ?? false);
     this.#anchor();
     return this;
@@ -373,16 +386,19 @@ export class IuiTimeline {
   seekLabel(name: string, options: { silent?: boolean } = {}): this {
     const time = this.#labels.get(name);
     if (time === undefined) throw new IuiError("invalid-argument", `there is no label "${name}"`);
-    return this.seek(time, options);
+    this.#measure();
+    return this.seek(this.#shape.reversed ? this.#shape.duration - time : time, options);
   }
 
   /** Jumps to the end, or to the end of the first pass when it loops forever. */
   finish(): this {
     this.#assertRoot();
     this.#direction = 1;
-    this.seek(this.totalDuration === Infinity ? this.duration : this.totalDuration);
     this.#halt();
-    this.#settle(true);
+    const outcome = this.#conclude();
+    if (this.totalDuration === Infinity) this.#seekPassEnd();
+    else this.seek(this.totalDuration);
+    outcome?.resolve(true);
     return this;
   }
 
@@ -395,7 +411,10 @@ export class IuiTimeline {
     return this;
   }
 
-  /** Stops and puts every property back to what it was before the timeline touched it. */
+  /**
+   * Stops and puts every property back to what it was before the timeline touched it.
+   * When several timelines moved the same property, revert the newest one first.
+   */
   revert(): this {
     this.stop();
     const origins = [...this.#origins].flatMap(([target, byKey]) =>
@@ -410,13 +429,70 @@ export class IuiTimeline {
     return this;
   }
 
+  /**
+   * Shows several moments, calls `read` at each of them, and puts everything back. No events
+   * go out and playback is not disturbed.
+   */
+  sample(times: Iterable<number>, read: (time: number) => void): void {
+    this.#assertRoot();
+    const known = new Set(this.#captured.keys());
+    this.#rank ||= iuiNextRank();
+    try {
+      for (const time of times) {
+        this.#render(iuiAssertFinite(time, "time"));
+        read(time);
+      }
+    } finally {
+      for (const lane of [...this.#captured.keys()].reverse()) {
+        if (known.has(lane)) continue;
+        const origin = this.#origins.get(lane.target)?.get(lane.key);
+        iuiReleaseClaim(this, lane);
+        if (origin) iuiRestore(lane.target, lane.key, origin);
+        this.#origins.get(lane.target)?.delete(lane.key);
+        this.#captured.delete(lane);
+      }
+      if (known.size > 0) this.#render(this.#time);
+    }
+  }
+
   // Internals
+
+  #own(): void {
+    this.#forget();
+    this.#forget = this.#scope && !this.#scope.isDisposed ? this.#scope.own(() => this.stop()) : () => {};
+  }
+
+  /** Marks the promise as answered, so that a restart from a listener gets a new one. */
+  #conclude(): { resolve: (completed: boolean) => void } | null {
+    const outcome = this.#outcome;
+    if (!outcome || outcome.done) return null;
+    outcome.done = true;
+    return outcome;
+  }
+
+  /** Length of one pass, in which contents that loop forever count once. */
+  #passLength(): number {
+    this.#measure();
+    if (this.#shape.duration < Infinity) return this.#shape.duration;
+    return this.#children.reduce(
+      (end, child) => Math.max(end, child.kind === "timeline" && child.end === Infinity ? child.at + child.timeline.#passLength() / child.timeline.#rate : child.end),
+      0,
+    );
+  }
+
+  /** Shows the last moment of the first pass. One step further, a loop would show its beginning. */
+  #seekPassEnd(): void {
+    const end = this.#passLength();
+    this.seek(Math.max(0, end - 1e-6));
+    if (this.#shape.duration < Infinity) this.#show(this.#shape.reversed ? 0 : end, false);
+  }
 
   #assertRoot(): void {
     if (this.#parent) throw new IuiError("invalid-state", "this timeline is driven by its parent; control the parent instead");
   }
 
   #position(at: IuiPosition = "end"): number {
+    this.#measure();
     if (typeof at === "number") return iuiTidyTime(iuiAssertFinite(at, "position"));
     const match = /^\s*([a-z_][\w]*(?:-[a-z_][\w]*)*)\s*(?:([+-])\s*(\d+\.?\d*|\.\d+))?\s*$/i.exec(at);
     if (!match) throw new IuiError("parse-failed", `"${at}" is not a position`);
@@ -491,19 +567,21 @@ export class IuiTimeline {
 
   /** Content that starts from given values must show them before the first play. */
   #prime(): void {
-    if (this.#parent || this.#primed || this.isPlaying) return;
-    const waiting = this.#children.some(
-      (child) => child.kind === "tween" && child.tracks.some((track) => track.segments[0]!.from !== undefined),
-    );
-    if (!waiting) return;
+    this.#primeRevision = this.#revision;
+    if (this.#parent || this.#primed || this.isPlaying || !this.#startsFromGiven()) return;
     this.#primed = true;
-    const revision = this.#revision;
     this.#clock().once("update", () => {
       this.#primed = false;
-      if (this.#parent || revision !== this.#revision || this.isPlaying) return;
+      if (this.#parent || this.#primeRevision !== this.#revision || this.isPlaying) return;
       this.#rank ||= iuiNextRank();
       this.#render(this.#time);
     });
+  }
+
+  #startsFromGiven(): boolean {
+    return this.#children.some((child) =>
+      child.kind === "timeline" ? child.timeline.#startsFromGiven() : child.kind === "tween" && child.tracks.some((track) => track.segments[0]!.from !== undefined),
+    );
   }
 
   #clock(): IuiScheduler {
@@ -536,7 +614,7 @@ export class IuiTimeline {
           const into = lane(target, key);
           const lead = segments[0]!.start;
           const shifted = segments.map((segment) => ({ ...segment, start: segment.start - lead }));
-          into.add(new IuiTweenClip(iuiTidyTime(child.at + lead), shifted, into.prepare));
+          into.add(new IuiTweenClip(iuiTidyTime(child.at + lead), shifted, into.prepare, into.lends));
         }
       } else if (child.kind === "timeline") {
         for (const inner of child.timeline.#buildLanes()) {
@@ -549,11 +627,19 @@ export class IuiTimeline {
 
   #asClip(lane: IuiLane, at: number): IuiClip {
     const lead = this.#shape.reversed ? 0 : lane.start / this.#rate;
+    const start = iuiTidyTime(at + lead);
+    let before: IuiValue = 0;
     return {
-      start: iuiTidyTime(at + lead),
+      start,
       hasFrom: lane.hasFrom,
-      resolve: (below) => lane.resolve(below),
-      valueAt: (time) => lane.valueAt(iuiLocate(this.#shape, iuiTidyTime((time - at) * this.#rate)).local),
+      resolve: (below) => {
+        before = below;
+        lane.resolve(below);
+      },
+      valueAt: (time) => {
+        if (time < start - EPSILON && !lane.hasFrom) return before;
+        return lane.valueAt(iuiLocate(this.#shape, iuiTidyTime((time - at) * this.#rate)).local);
+      },
     };
   }
 
@@ -562,9 +648,12 @@ export class IuiTimeline {
   }
 
   #render(time: number): void {
+    this.#measure();
+    this.#show(iuiLocate(this.#shape, time).local, time < 0);
+  }
+
+  #show(local: number, before: boolean): void {
     const lanes = this.#getLanes();
-    const before = time < 0;
-    const { local } = iuiLocate(this.#shape, time);
     // All reads come first, so writing never forces the browser to lay out twice.
     for (const lane of lanes) {
       if (this.#captured.has(lane)) {
@@ -596,16 +685,19 @@ export class IuiTimeline {
 
   #start(direction: 1 | -1): this {
     this.#assertRoot();
+    if (this.#scope?.isDisposed) return this;
     this.#direction = direction;
     this.#rank = iuiNextRank();
     const total = this.totalDuration;
     if (direction === 1 ? this.#time >= total && total > 0 : this.#time <= 0) {
       this.#halt();
+      this.#settle(direction === 1);
       return this;
     }
     this.#anchor();
+    if (this.#outcome?.done) this.#outcome = null;
     if (!this.#stopTick) {
-      if (this.#outcome) this.#outcome = null;
+      this.#own();
       this.#stopTick = this.#clock().every("update", (frame) => this.#tick(frame.time));
     }
     return this;
@@ -622,45 +714,44 @@ export class IuiTimeline {
   }
 
   #settle(completed: boolean): void {
-    this.#outcome?.resolve(completed);
+    this.#conclude()?.resolve(completed);
     if (!completed) this.#outcome = null;
+    this.#forget();
   }
 
   #tick(clock: number): void {
     const total = this.totalDuration;
-    let next = this.#anchorTime + (clock - this.#anchorClock) * this.#rate * this.#direction;
+    // Listeners may turn the timeline around, which must not change what is reported about this frame.
+    const direction = this.#direction;
+    let next = this.#anchorTime + (clock - this.#anchorClock) * this.#rate * direction;
     const stop = this.#nextPause(this.#time, next);
     if (stop !== null) next = stop;
-    const ended = this.#direction === 1 ? next >= total : next <= 0;
-    if (ended) next = this.#direction === 1 ? total : 0;
+    const ended = direction === 1 ? next >= total : next <= 0;
+    if (ended) next = direction === 1 ? total : 0;
     const revision = this.#revision;
     // Stopping first lets a callback start the timeline again.
     if (ended || stop !== null) this.#halt();
-    const outcome = this.#outcome;
+    const outcome = ended ? this.#conclude() : null;
+    if (ended) this.#forget();
     this.#advance(next, false);
     if (stop !== null && !ended && revision === this.#revision) this.#events.emit("pause", this);
     if (!ended) return;
-    outcome?.resolve(this.#direction === 1);
-    if (this.#direction === -1 && revision === this.#revision) this.#events.emit("rewind", this);
+    outcome?.resolve(direction === 1);
+    if (direction === -1 && revision === this.#revision) this.#events.emit("rewind", this);
   }
 
-  /** First pause point on the way, on the overall clock. */
+  #hasPause(): boolean {
+    return this.#children.some((child) => child.kind === "pause" || (child.kind === "timeline" && child.timeline.#hasPause()));
+  }
+
+  /** First pause point on the way, on the overall clock, those of inner timelines included. */
   #nextPause(from: number, to: number): number | null {
-    const pauses = this.#children.filter((child) => child.kind === "pause");
-    if (pauses.length === 0 || from === to) return null;
+    if (from === to || !this.#hasPause()) return null;
     const direction = to > from ? 1 : -1;
-    const cycle = this.#shape.duration + this.#shape.gap;
-    const first = iuiLocate(this.#shape, from).iteration;
     let nearest: number | null = null;
-    for (const iteration of [first, first + direction]) {
-      if (iteration < 0 || iteration > this.#shape.repeat) continue;
-      const backward = this.#shape.reversed !== (this.#shape.alternate && iteration % 2 === 1);
-      for (const { at } of pauses) {
-        const point = iuiTidyTime(iteration * cycle + (backward ? this.#shape.duration - at : at));
-        if (!crosses(point, from, to, direction, false)) continue;
-        if (nearest === null || (point - nearest) * direction < 0) nearest = point;
-      }
-    }
+    this.#collect(Math.max(0, from), Math.max(0, to), direction, from < 0, (time) => {
+      if (crosses(time, from, to, direction, false) && (nearest === null || (time - nearest) * direction < 0)) nearest = time;
+    }, true);
     return nearest;
   }
 
@@ -700,13 +791,14 @@ export class IuiTimeline {
     if (!updated) this.#events.emit("update", this);
   }
 
-  /** Lists every call and event between two overall times, in travel order. */
+  /** Lists every call and event between two overall times, in travel order. Or only the pause points. */
   #collect(
     from: number,
     to: number,
     direction: 1 | -1,
     include: boolean,
     emit: (time: number, run: () => void) => void,
+    pauses = false,
   ): void {
     this.#measure();
     const { duration, gap, alternate, reversed } = this.#shape;
@@ -715,7 +807,7 @@ export class IuiTimeline {
     const a = iuiLocate(this.#shape, from);
     const b = iuiLocate(this.#shape, to);
     const forward = direction === 1;
-    if (forward && include && from === 0) emit(0, () => this.#events.emit("start", this));
+    if (!pauses && forward && include && from === 0) emit(0, () => this.#events.emit("start", this));
 
     const pass = (iteration: number, start: number, end: number, open: boolean): void => {
       const backward = reversed !== (alternate && iteration % 2 === 1);
@@ -724,6 +816,7 @@ export class IuiTimeline {
       const found: Crossing[] = [];
       this.#collectPass(local(start), local(end), backward ? (-direction as 1 | -1) : direction, open, (time, run) =>
         found.push({ time, run }),
+        pauses,
       );
       for (const { time, run } of found) emit(iuiTidyTime(offset + local(time)), run);
     };
@@ -732,11 +825,11 @@ export class IuiTimeline {
     else {
       // Passes that lie completely between the two are skipped, which bounds the work after a long stall.
       pass(a.iteration, a.elapsed, forward ? duration : 0, include);
-      emit(forward ? b.iteration * cycle : a.iteration * cycle, () => this.#events.emit("repeat", this));
+      if (!pauses) emit(forward ? b.iteration * cycle : a.iteration * cycle, () => this.#events.emit("repeat", this));
       const turned = alternate && Math.abs(b.iteration - a.iteration) % 2 === 1;
       pass(b.iteration, forward ? 0 : duration, b.elapsed, !turned);
     }
-    if (forward && to >= total && (from < total || include)) emit(total, () => this.#events.emit("complete", this));
+    if (!pauses && forward && to >= total && (from < total || include)) emit(total, () => this.#events.emit("complete", this));
   }
 
   #collectPass(
@@ -745,11 +838,15 @@ export class IuiTimeline {
     direction: 1 | -1,
     include: boolean,
     emit: (time: number, run: () => void) => void,
+    pauses = false,
   ): void {
     const found: Crossing[] = [];
     const ordered = direction === 1 ? this.#children : [...this.#children].reverse();
     for (const child of ordered) {
-      if (child.kind === "call") {
+      if (child.kind === "pause" && pauses) {
+        const at = Math.max(0, child.at);
+        if (crosses(at, from, to, direction, include)) found.push({ time: at, run: () => {} });
+      } else if (child.kind === "call" && !pauses) {
         const at = Math.max(0, child.at);
         if (crosses(at, from, to, direction, include)) found.push({ time: at, run: () => child.run(this) });
       } else if (child.kind === "timeline") {
@@ -761,10 +858,12 @@ export class IuiTimeline {
         const entered = (near - from) * direction > EPSILON;
         inner.#collect(map(from), map(to), direction, entered || include, (time, run) =>
           found.push({ time: iuiTidyTime(at + time / inner.#rate), run }),
+          pauses,
         );
       }
     }
-    found.sort((x, y) => (x.time - y.time) * direction);
+    // What belongs to one moment keeps its order, whatever the last digits say.
+    found.sort((x, y) => (Math.abs(x.time - y.time) <= EPSILON ? 0 : (x.time - y.time) * direction));
     for (const { time, run } of found) emit(time, run);
   }
 }

@@ -41,21 +41,16 @@ export function iuiInspectTimeline(timeline: IuiTimeline, options: IuiInspectOpt
   const tolerance = options.tolerance ?? 4;
   const duration = timeline.duration;
   if (!Number.isFinite(duration) || duration <= 0) return [];
-  const resume = timeline.time;
-  const wasPlaying = timeline.isPlaying;
-  if (wasPlaying) timeline.pause();
   const tracks = timeline.tracks();
   const count = Math.max(2, Math.ceil(duration / step));
   const history = tracks.map((): (number | string)[] => []);
-  for (let i = 0; i <= count; i++) {
-    // Stops just short of the end, where a repeating timeline would already show its next pass.
-    timeline.seek(Math.min((i / count) * duration, duration - 1e-3), { silent: true });
+  // Stops just short of the end, where a repeating timeline would already show its next pass.
+  const times = Array.from({ length: count + 1 }, (_, i) => Math.min((i / count) * duration, duration - 1e-3));
+  timeline.sample(times, () => {
     for (const [t, { target, key }] of tracks.entries()) {
       history[t]!.push(iuiAdapterFor(target).capture(target, key).value);
     }
-  }
-  timeline.seek(resume, { silent: true });
-  if (wasPlaying) timeline.play();
+  });
 
   const findings: IuiContinuityFinding[] = [];
   for (const [t, { target, key }] of tracks.entries()) {
