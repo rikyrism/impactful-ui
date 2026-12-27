@@ -148,7 +148,7 @@ export class IuiTimeline {
     this.defaults = { duration: options.defaults?.duration ?? 400, ease: options.defaults?.ease ?? "cubic-out" };
     this.#rate = rate;
     this.#delay = iuiAssertDuration(options.delay ?? 0, "delay");
-    this.#time = -this.#delay;
+    this.#time = 0 - this.#delay;
     this.#shape = {
       duration: 0,
       repeat,
@@ -352,7 +352,7 @@ export class IuiTimeline {
     this.#halt();
     this.#revision++;
     this.#rank = iuiNextRank();
-    this.#time = -this.#delay;
+    this.#time = 0 - this.#delay;
     this.#delivered = 0;
     if (this.#time === 0) this.#render(0);
     return this.#start(1);
@@ -404,7 +404,7 @@ export class IuiTimeline {
     for (const { target, key, origin } of origins.reverse()) iuiRestore(target, key, origin);
     this.#dropLanes();
     this.#origins.clear();
-    this.#time = -this.#delay;
+    this.#time = 0 - this.#delay;
     this.#delivered = 0;
     this.#direction = 1;
     return this;

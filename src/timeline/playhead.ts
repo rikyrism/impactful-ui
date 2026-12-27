@@ -24,7 +24,8 @@ export interface IuiPlayhead {
 
 /** Hides the last digits of float noise, so 0.1 + 0.2 meets 0.3. */
 export function iuiTidyTime(time: number): number {
-  return Number.isFinite(time) ? Math.round(time * 1e7) / 1e7 : time;
+  // Adding zero turns a negative zero into a plain one.
+  return Number.isFinite(time) ? Math.round(time * 1e7) / 1e7 + 0 : time;
 }
 
 export function iuiTotalDuration(shape: IuiPlaybackShape): number {
