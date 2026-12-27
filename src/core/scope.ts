@@ -7,7 +7,7 @@ let current: IuiScope | null = null;
  * Disposing it tears all of that down in reverse order.
  */
 export class IuiScope {
-  #cleanups: (() => void)[] = [];
+  #cleanups = new Set<{ run: () => void }>();
   #disposed = false;
 
   /** A scope created inside another one is disposed with it. */
@@ -42,21 +42,19 @@ export class IuiScope {
       cleanup();
       return () => {};
     }
-    this.#cleanups.push(cleanup);
-    return () => {
-      const at = this.#cleanups.indexOf(cleanup);
-      if (at >= 0) this.#cleanups.splice(at, 1);
-    };
+    const entry = { run: cleanup };
+    this.#cleanups.add(entry);
+    return () => void this.#cleanups.delete(entry);
   }
 
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    const cleanups = this.#cleanups;
-    this.#cleanups = [];
-    for (let i = cleanups.length - 1; i >= 0; i--) {
+    const cleanups = [...this.#cleanups].reverse();
+    this.#cleanups.clear();
+    for (const { run } of cleanups) {
       try {
-        cleanups[i]!();
+        run();
       } catch (error) {
         iuiReportError(error);
       }
@@ -71,4 +69,21 @@ export function iuiCurrentScope(): IuiScope | null {
 /** Ties a cleanup to the active scope, if there is one. */
 export function iuiOwn(cleanup: () => void): () => void {
   return current ? current.own(cleanup) : () => {};
+}
+
+/**
+ * Ties the end of something to the active scope and returns the function that ends it.
+ * It runs once at most, and the scope lets go of it afterwards.
+ */
+export function iuiOwned(end: () => void): () => void {
+  let ended = false;
+  let forget = () => {};
+  const run = () => {
+    if (ended) return;
+    ended = true;
+    forget();
+    end();
+  };
+  forget = iuiOwn(run);
+  return run;
 }

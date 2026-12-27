@@ -1,4 +1,5 @@
 import { IuiError, iuiReportError } from "./errors.ts";
+import { iuiOwned } from "./scope.ts";
 
 const FRESH = 0;
 const SUSPECT = 1;
@@ -6,14 +7,59 @@ const STALE = 2;
 type Freshness = typeof FRESH | typeof SUSPECT | typeof STALE;
 
 interface Source {
-  readers: Set<Reader>;
+  readers: Readers;
+  /** What the source itself reads, if it is computed. */
+  sources?: Set<Source>;
   /** Brings the value up to date and reports nothing; readers get marked if it moved. */
   settle(): void;
 }
 
 interface Reader {
   sources: Set<Source>;
+  readonly self: WeakRef<Reader>;
+  /** True when an effect depends on it, directly or through others. */
+  readonly isWatched: boolean;
   mark(level: Freshness): void;
+}
+
+/**
+ * Who reads a source. Effects, and computed values that an effect depends on, are held firmly.
+ * Any other computed value is held weakly, so it does not live as long as its signals.
+ */
+class Readers {
+  #firm = new Set<Reader>();
+  #weak = new Set<WeakRef<Reader>>();
+  #limit = 64;
+
+  get hasFirm(): boolean {
+    return this.#firm.size > 0;
+  }
+
+  add(reader: Reader): void {
+    if (reader.isWatched) {
+      this.#firm.add(reader);
+      return;
+    }
+    this.#weak.add(reader.self);
+    if (this.#weak.size <= this.#limit) return;
+    this.list();
+    this.#limit = Math.max(64, this.#weak.size * 2);
+  }
+
+  delete(reader: Reader): void {
+    this.#firm.delete(reader);
+    this.#weak.delete(reader.self);
+  }
+
+  list(): Reader[] {
+    const readers = [...this.#firm];
+    for (const self of this.#weak) {
+      const reader = self.deref();
+      if (reader) readers.push(reader);
+      else this.#weak.delete(self);
+    }
+    return readers;
+  }
 }
 
 let activeReader: Reader | null = null;
@@ -22,12 +68,21 @@ const pendingEffects = new Set<Effect>();
 
 function track(source: Source): void {
   if (!activeReader) return;
-  source.readers.add(activeReader);
+  relink(source, activeReader, true);
   activeReader.sources.add(source);
 }
 
+/** Adds or removes a reader. When that decides whether the source is watched, its own sources are told. */
+function relink(source: Source, reader: Reader, reads: boolean): void {
+  const before = source.readers.hasFirm;
+  source.readers.delete(reader);
+  if (reads) source.readers.add(reader);
+  if (source.readers.hasFirm === before || !source.sources) return;
+  for (const inner of source.sources) relink(inner, source as Source & Reader, true);
+}
+
 function release(reader: Reader): void {
-  for (const source of reader.sources) source.readers.delete(reader);
+  for (const source of reader.sources) relink(source, reader, false);
   reader.sources.clear();
 }
 
@@ -77,7 +132,7 @@ export interface IuiSignalOptions<T> {
 }
 
 class SignalNode<T> implements IuiSignal<T>, Source {
-  readers = new Set<Reader>();
+  readers = new Readers();
   #value: T;
   #equals: (a: T, b: T) => boolean;
 
@@ -100,7 +155,7 @@ class SignalNode<T> implements IuiSignal<T>, Source {
   set(value: T): void {
     if (this.#equals(this.#value, value)) return;
     this.#value = value;
-    for (const reader of [...this.readers]) reader.mark(STALE);
+    for (const reader of this.readers.list()) reader.mark(STALE);
     flushEffects();
   }
 
@@ -110,12 +165,15 @@ class SignalNode<T> implements IuiSignal<T>, Source {
 }
 
 class Computed<T> implements IuiReadable<T>, Source, Reader {
-  readers = new Set<Reader>();
+  readers = new Readers();
   sources = new Set<Source>();
+  readonly self: WeakRef<Reader> = new WeakRef<Reader>(this);
   #compute: () => T;
   #equals: (a: T, b: T) => boolean;
   #value: T | undefined;
   #hasValue = false;
+  /** Kept like a value and thrown at whoever reads, until a source changes. */
+  #failure: { error: unknown } | null = null;
   #level: Freshness = STALE;
   #busy = false;
 
@@ -124,11 +182,15 @@ class Computed<T> implements IuiReadable<T>, Source, Reader {
     this.#equals = equals;
   }
 
+  get isWatched(): boolean {
+    return this.readers.hasFirm;
+  }
+
   mark(level: Freshness): void {
     if (this.#level >= level) return;
     const wasFresh = this.#level === FRESH;
     this.#level = level;
-    if (wasFresh) for (const reader of [...this.readers]) reader.mark(SUSPECT);
+    if (wasFresh) for (const reader of this.readers.list()) reader.mark(SUSPECT);
   }
 
   settle(): void {
@@ -145,19 +207,27 @@ class Computed<T> implements IuiReadable<T>, Source, Reader {
     release(this);
     try {
       const next = runTracked(this, this.#compute);
-      this.#level = FRESH;
-      if (this.#hasValue && this.#equals(this.#value as T, next)) return;
+      if (!this.#failure && this.#hasValue && this.#equals(this.#value as T, next)) return;
+      this.#failure = null;
       this.#value = next;
       this.#hasValue = true;
-      for (const reader of [...this.readers]) reader.mark(STALE);
+    } catch (error) {
+      this.#failure = { error };
     } finally {
+      this.#level = FRESH;
       this.#busy = false;
     }
+    for (const reader of this.readers.list()) reader.mark(STALE);
   }
 
   get(): T {
-    this.settle();
-    track(this);
+    try {
+      this.settle();
+    } finally {
+      // Even after a failure, so that the reader hears about the next change.
+      track(this);
+    }
+    if (this.#failure) throw this.#failure.error;
     return this.#value as T;
   }
 
@@ -169,12 +239,15 @@ class Computed<T> implements IuiReadable<T>, Source, Reader {
     } finally {
       activeReader = outer;
     }
+    if (this.#failure) throw this.#failure.error;
     return this.#value as T;
   }
 }
 
 class Effect implements Reader {
   sources = new Set<Source>();
+  readonly self: WeakRef<Reader> = new WeakRef<Reader>(this);
+  readonly isWatched = true;
   #body: () => void | (() => void);
   #cleanup: void | (() => void) = undefined;
   #level: Freshness = STALE;
@@ -191,6 +264,14 @@ class Effect implements Reader {
   }
 
   refresh(): void {
+    try {
+      this.#run();
+    } catch (error) {
+      iuiReportError(error);
+    }
+  }
+
+  #run(): void {
     if (this.#disposed) return;
     if (this.#level === SUSPECT) {
       for (const source of [...this.sources]) {
@@ -203,11 +284,12 @@ class Effect implements Reader {
     this.#level = FRESH;
     this.#runCleanup();
     release(this);
-    try {
-      this.#cleanup = runTracked(this, this.#body);
-    } catch (error) {
-      iuiReportError(error);
-    }
+    const cleanup = runTracked(this, this.#body);
+    this.#cleanup = cleanup;
+    if (!this.#disposed) return;
+    // It was disposed by its own body, so what that body left behind goes at once.
+    release(this);
+    this.#runCleanup();
   }
 
   dispose(): void {
@@ -221,7 +303,12 @@ class Effect implements Reader {
   #runCleanup(): void {
     const cleanup = this.#cleanup;
     this.#cleanup = undefined;
-    if (typeof cleanup === "function") iuiUntracked(cleanup);
+    if (typeof cleanup !== "function") return;
+    try {
+      iuiUntracked(cleanup);
+    } catch (error) {
+      iuiReportError(error);
+    }
   }
 }
 
@@ -235,11 +322,12 @@ export function iuiComputed<T>(compute: () => T, options: IuiSignalOptions<T> = 
   return new Computed(compute, options.equals ?? Object.is);
 }
 
-/** Runs now and again after every effective change. May return a cleanup. */
+/** Runs now and again after every effective change. May return a cleanup. Ends with the active scope. */
 export function iuiEffect(body: () => void | (() => void)): () => void {
   const effect = new Effect(body);
-  effect.refresh();
-  return () => effect.dispose();
+  // Writes made by the first run wait until it is over, as they do in later runs.
+  iuiBatch(() => effect.refresh());
+  return iuiOwned(() => effect.dispose());
 }
 
 /** Groups writes so effects run once, after the last one. */
