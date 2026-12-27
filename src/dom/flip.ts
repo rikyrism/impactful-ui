@@ -2,7 +2,7 @@ import { iuiReportError } from "../core/errors.ts";
 import { iuiClamp, iuiLerp } from "../core/math.ts";
 import type { IuiBox } from "../core/matrix.ts";
 import { type IuiScheduler, iuiDefaultScheduler } from "../core/scheduler.ts";
-import { iuiOwn } from "../core/scope.ts";
+import { iuiCurrentScope, iuiOwned } from "../core/scope.ts";
 import { iuiMotionGuard } from "../craft/preference.ts";
 import { type IuiEaseInput, iuiResolveEase } from "../timeline/easing.ts";
 
@@ -48,24 +48,47 @@ export function iuiFlipTransform(rest: IuiBox, wanted: IuiBox, outer: Distortion
   return { x, y, scaleX, scaleY, result: { scaleX: totalX, scaleY: totalY, moveX: wx - totalX * cx, moveY: wy - totalY * cy } };
 }
 
+const STYLES = ["transform", "transformOrigin", "borderRadius", "opacity", "transition"] as const;
+type Authored = Record<(typeof STYLES)[number], string>;
+
 interface Item {
   element: HTMLElement;
   first: IuiBox | null;
   last: IuiBox;
   /** Transform the element has by itself, as if it turned around its middle. */
   own: Matrix;
-  opacity: number;
-  /** Styles as they were written on the element. */
-  style: Record<"transform" | "transformOrigin" | "borderRadius" | "opacity" | "transition", string>;
+  /** Opacity at both ends, or `null` when it stays as it is. */
+  fade: [number, number] | null;
+  authored: Authored;
   parent: Item | null;
   radius: [number, number];
 }
 
 interface Run {
-  finish(): void;
+  /** Hands one element over the way it looks right now, together with the styles its author gave it. */
+  take(element: HTMLElement): Authored;
 }
 
 const running = new WeakMap<Element, Run>();
+
+const readAuthored = ({ style }: HTMLElement) => Object.fromEntries(STYLES.map((name) => [name, style[name]])) as Authored;
+
+/** Puts styles back at once, without setting off transitions from the stylesheet. */
+function restore(entries: Iterable<readonly [HTMLElement, Authored]>): void {
+  const list = [...entries];
+  for (const [element, authored] of list) Object.assign(element.style, authored, { transition: "none" });
+  if (list.some(([, { transition }]) => transition !== "none")) void list[0]![0].offsetWidth;
+  for (const [element, { transition }] of list) {
+    element.style.transition = transition;
+    if (element.getAttribute("style") === "") element.removeAttribute("style");
+  }
+}
+
+/** Ends whatever runs on one element. Other elements of the same run go on. */
+function settle(element: HTMLElement): void {
+  const run = running.get(element);
+  if (run) restore([[element, run.take(element)]]);
+}
 
 /** Position on the page. Scrolling between two measurements therefore does not count as a move. */
 function measure(element: Element): IuiBox {
@@ -107,28 +130,68 @@ export async function iuiFlip(
   const ease = iuiResolveEase(options.ease ?? "snappy");
   const scheduler = options.scheduler ?? iuiDefaultScheduler();
   const key = options.key ?? ((element: HTMLElement) => element.dataset.iuiKey);
-  const list = () => [...(typeof elements === "function" ? elements() : elements)];
-  const before = new Map(list().filter((element) => element.isConnected).map((element) => [element, { box: measure(element), radius: readRadius(element) }]));
+  const scope = iuiCurrentScope();
+  const list = () => [...(typeof elements === "function" ? elements() : elements)].filter((element) => element.isConnected);
+  const isShown = (element: HTMLElement) => element.getClientRects().length > 0;
+  const seen = (element: HTMLElement) => ({
+    box: measure(element),
+    radius: readRadius(element),
+    // Only worth knowing in the middle of a fade.
+    opacity: running.has(element) ? Number(getComputedStyle(element).opacity) : null,
+  });
+  const before = new Map(list().filter(isShown).map((element) => [element, seen(element)]));
   const named = new Map([...before].flatMap(([element, known]) => (key(element) === undefined ? [] : [[key(element)!, known] as const])));
-  for (const element of before.keys()) running.get(element)?.finish();
-  await change();
-  const present = list().filter((element) => element.isConnected);
-  for (const element of present) running.get(element)?.finish();
-  if (!iuiMotionGuard.plan("move").run || duration <= 0) return;
+  // Elements on their way stand still until the change is done, and continue from there.
+  const held = new Map<HTMLElement, Authored>();
+  const hold: Run = {
+    take(element) {
+      const authored = held.get(element)!;
+      held.delete(element);
+      running.delete(element);
+      return authored;
+    },
+  };
+  for (const element of before.keys()) {
+    const run = running.get(element);
+    if (!run) continue;
+    held.set(element, run.take(element));
+    running.set(element, hold);
+  }
+  let present: HTMLElement[] = [];
+  const authored = new Map<HTMLElement, Authored>();
+  try {
+    await change();
+    // What another flip has taken over in the meantime is left to that one.
+    present = list().filter((element) => !before.get(element) || held.has(element) || !running.has(element));
+  } finally {
+    const kept = new Set(present);
+    for (const element of [...held.keys()]) {
+      if (kept.has(element)) authored.set(element, hold.take(element));
+      else settle(element);
+    }
+  }
+  for (const element of present) {
+    if (!authored.has(element)) authored.set(element, running.get(element)?.take(element) ?? readAuthored(element));
+  }
+  if (scope?.isDisposed || !iuiMotionGuard.plan("move").run || duration <= 0) return restore(authored);
 
+  // Transitions from the stylesheet would falsify the measuring and lag behind every frame drawn here.
+  for (const [element, styles] of authored) Object.assign(element.style, styles, { transition: "none" });
   const items = present
+    .filter(isShown)
     .map((element): Item => {
-      const { transform, transformOrigin, borderRadius, opacity, transition } = element.style;
       const computed = getComputedStyle(element);
       const known = before.get(element) ?? named.get(key(element) ?? "");
       const radius = readRadius(element);
+      const opacity = Number(computed.opacity);
+      const start = known ? known.opacity : enter ? 0 : null;
       return {
         element,
         first: known?.box ?? null,
         last: measure(element),
         own: readTransform(element, computed),
-        opacity: Number(computed.opacity),
-        style: { transform, transformOrigin, borderRadius, opacity, transition },
+        fade: start === null || Math.abs(start - opacity) < 1e-3 ? null : [start, opacity],
+        authored: authored.get(element)!,
         parent: null,
         radius: [known?.radius ?? radius, radius],
       };
@@ -139,20 +202,23 @@ export async function iuiFlip(
   for (const item of items) {
     for (let up = item.element.parentElement; up && !item.parent; up = up.parentElement) item.parent = byElement.get(up) ?? null;
   }
-  const moved = ({ first, last }: Item) => first === null || Math.abs(first.x - last.x) + Math.abs(first.y - last.y) + Math.abs(first.width - last.width) + Math.abs(first.height - last.height) > 0.5;
-  if (!items.some(moved)) return;
+  const moved = ({ first, last, fade }: Item) =>
+    fade !== null || (first !== null && Math.abs(first.x - last.x) + Math.abs(first.y - last.y) + Math.abs(first.width - last.width) + Math.abs(first.height - last.height) > 0.5);
+  if (!items.some(moved)) return restore(authored);
+  const active = new Set(items);
+  restore([...authored].filter(([element]) => !byElement.has(element)));
 
   await new Promise<void>((resolve) => {
-    // Transitions from the stylesheet would lag behind every frame drawn here.
-    for (const { element } of items) element.style.transition = "none";
+    let stop = () => {};
+    let forget = () => {};
     const draw = (t: number) => {
       const distortions = new Map<Item, Distortion>();
-      for (const item of items) {
-        const { element, last, own, radius } = item;
-        const outer = item.parent ? distortions.get(item.parent)! : STILL;
+      for (const item of active) {
+        const { element, last, own, radius, fade } = item;
+        const outer = (item.parent && distortions.get(item.parent)) ?? STILL;
+        if (fade) element.style.opacity = String(iuiLerp(fade[0], fade[1], iuiClamp(t, 0, 1)));
         if (!item.first) {
           distortions.set(item, outer);
-          if (enter) element.style.opacity = String(iuiClamp(t, 0, 1) * item.opacity);
           continue;
         }
         const mix = (key: keyof IuiBox) => iuiLerp(item.first![key], last[key], t);
@@ -171,30 +237,32 @@ export async function iuiFlip(
       }
     };
     const run: Run = {
-      finish: () => {
-        stop();
-        for (const { element, style } of items) {
-          if (running.get(element) !== run) continue;
-          running.delete(element);
-          Object.assign(element.style, style);
+      take(element) {
+        const item = byElement.get(element)!;
+        active.delete(item);
+        running.delete(element);
+        if (active.size === 0) {
+          stop();
+          forget();
+          resolve();
         }
-        disown();
-        resolve();
+        return item.authored;
       },
     };
+    const finish = () => restore([...active].map(({ element }) => [element, run.take(element)] as const));
     for (const { element } of items) running.set(element, run);
     let elapsed = 0;
-    const stop = scheduler.every("render", ({ delta }) => {
+    stop = scheduler.every("render", ({ delta }) => {
       elapsed += delta;
-      if (elapsed >= duration) return run.finish();
+      if (elapsed >= duration) return finish();
       try {
         draw(ease(elapsed / duration));
       } catch (error) {
         iuiReportError(error);
-        run.finish();
+        finish();
       }
     });
-    const disown = iuiOwn(() => run.finish());
+    if (scope) forget = scope.own(finish);
     // Drawn at once, before the browser gets to show the new places.
     draw(0);
   });
@@ -206,7 +274,7 @@ export async function iuiExpand(element: HTMLElement, open: boolean, options: Pi
   const ease = iuiResolveEase(options.ease ?? "snappy");
   const scheduler = options.scheduler ?? iuiDefaultScheduler();
   const from = element.hidden ? 0 : element.offsetHeight;
-  running.get(element)?.finish();
+  settle(element);
   element.hidden = false;
   element.inert = !open;
   const natural = element.offsetHeight;
@@ -226,23 +294,28 @@ export async function iuiExpand(element: HTMLElement, open: boolean, options: Pi
   };
   await new Promise<void>((resolve) => {
     let elapsed = 0;
-    const finish = () => {
-      if (running.get(element) !== run) return;
-      running.delete(element);
+    let stop = () => {};
+    const finish = iuiOwned(() => {
       stop();
+      if (running.get(element) === run) running.delete(element);
       Object.assign(element.style, { height, minHeight, overflow, boxSizing, paddingTop, paddingBottom, transition });
       element.hidden = !open;
-      disown();
       resolve();
+    });
+    const run: Run = {
+      take() {
+        finish();
+        return readAuthored(element);
+      },
     };
-    const run: Run = { finish };
-    const stop = scheduler.every("render", ({ delta }) => {
+    // A scope that is already gone has ended it at once.
+    if (element.style.overflow !== "hidden" || element.hidden) return;
+    running.set(element, run);
+    stop = scheduler.every("render", ({ delta }) => {
       elapsed += delta;
       if (elapsed >= duration) finish();
       else draw(Math.max(0, iuiLerp(from, to, ease(elapsed / duration))));
     });
-    running.set(element, run);
-    const disown = iuiOwn(finish);
     draw(from);
   });
 }
