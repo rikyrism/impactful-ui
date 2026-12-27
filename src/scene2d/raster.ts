@@ -198,12 +198,8 @@ export class IuiRasterSurface implements IuiSurface {
     if (!(width > 0 && height > 0) || box.width === 0 || box.height === 0) return;
     const back = iuiMatrixInvert(iuiMatrixMultiply(this.#matrix, [box.width / width, 0, 0, box.height / height, box.x, box.y]));
     if (!back) return;
-    const corners = [
-      { x: box.x, y: box.y },
-      { x: box.x + box.width, y: box.y },
-      { x: box.x + box.width, y: box.y + box.height },
-      { x: box.x, y: box.y + box.height },
-    ].map((point) => iuiMatrixApply(this.#matrix, point));
+    const [right, bottom] = [box.x + box.width, box.y + box.height];
+    const corners = ([[box.x, box.y], [right, box.y], [right, bottom], [box.x, bottom]] as const).map(([x, y]) => iuiMatrixApply(this.#matrix, { x, y }));
     const texel = new Float32Array(4);
     this.#scan([corners], "nonzero", (at, coverage) => {
       const spot = iuiMatrixApply(back, { x: (at % this.width) + 0.5, y: Math.floor(at / this.width) + 0.5 });

@@ -51,21 +51,10 @@ export interface IuiClipOptions {
   measure?: IuiTextMeasure;
 }
 
-const BLENDS: Record<number, IuiBlend> = {
-  0: "normal",
-  1: "multiply",
-  2: "screen",
-  3: "overlay",
-  4: "darken",
-  5: "lighten",
-  6: "color-dodge",
-  7: "color-burn",
-  8: "hard-light",
-  9: "soft-light",
-  10: "difference",
-  11: "exclusion",
-  16: "add",
-};
+/** Blend modes by the number the file format gives them. The ones missing here cannot be drawn. */
+const BLENDS = new Map<number, IuiBlend>(
+  "normal multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion".split(" ").map((name, code) => [code, name as IuiBlend]),
+).set(16, "add");
 const MATTES: Record<number, IuiMaskMode> = { 1: "alpha", 2: "inverse-alpha", 3: "luma", 4: "inverse-luma" };
 
 type Paint = (surface: IuiSurface, frame: number) => void;
@@ -248,7 +237,7 @@ class Compiler implements ClipContext {
   }
 
   #layer(raw: Json, open: readonly string[]): Layer {
-    const blend = BLENDS[num(raw.bm)];
+    const blend = BLENDS.get(num(raw.bm));
     if (!blend) this.warn("a blend mode of this file is not supported and shows as normal");
     if (list(raw.ef).some((effect) => record(effect).en !== 0)) this.warn("layer effects such as blur and shadow are not shown");
     if (raw.ddd === 1) this.warn("3d layers are shown flat");
