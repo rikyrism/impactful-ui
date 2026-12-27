@@ -111,6 +111,8 @@ export function iuiRemap(
     if (clamp && value >= xs[last]!) return ys[last]!;
     let i = 1;
     while (i < last && value >= xs[i]!) i++;
+    // Before the first stop, a jump that lies right on it has not happened yet.
+    if (value < xs[0]! && xs[0] === xs[1]) return ys[0]!;
     let t = iuiInverseLerp(xs[i - 1]!, xs[i]!, value);
     if (options.ease) t = options.ease(t);
     return iuiLerp(ys[i - 1]!, ys[i]!, t);

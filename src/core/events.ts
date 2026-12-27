@@ -4,15 +4,15 @@ export type IuiUnsubscribe = () => void;
 
 /** Small typed event hub. Listeners may add or remove listeners while an event is running. */
 export class IuiEmitter<Events extends object> {
-  #listeners = new Map<keyof Events, Set<(payload: never) => void>>();
+  #listeners = new Map<keyof Events, Set<{ run: (payload: never) => void }>>();
 
   on<K extends keyof Events>(type: K, listener: (payload: Events[K]) => void): IuiUnsubscribe {
     let set = this.#listeners.get(type);
     if (!set) this.#listeners.set(type, (set = new Set()));
-    set.add(listener as (payload: never) => void);
-    return () => {
-      this.#listeners.get(type)?.delete(listener as (payload: never) => void);
-    };
+    // Wrapped, so that a function added twice also has to be removed twice.
+    const entry = { run: listener as (payload: never) => void };
+    set.add(entry);
+    return () => void set.delete(entry);
   }
 
   once<K extends keyof Events>(type: K, listener: (payload: Events[K]) => void): IuiUnsubscribe {
@@ -27,10 +27,10 @@ export class IuiEmitter<Events extends object> {
   emit<K extends keyof Events>(type: K, payload: Events[K]): void {
     const set = this.#listeners.get(type);
     if (!set || set.size === 0) return;
-    for (const listener of [...set]) {
-      if (!set.has(listener)) continue;
+    for (const entry of [...set]) {
+      if (!set.has(entry)) continue;
       try {
-        (listener as (payload: Events[K]) => void)(payload);
+        (entry.run as (payload: Events[K]) => void)(payload);
       } catch (error) {
         iuiReportError(error);
       }
@@ -42,6 +42,7 @@ export class IuiEmitter<Events extends object> {
   }
 
   clear(): void {
+    for (const set of this.#listeners.values()) set.clear();
     this.#listeners.clear();
   }
 }

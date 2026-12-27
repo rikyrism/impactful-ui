@@ -70,6 +70,8 @@ export class IuiScheduler {
   #lastWall: number | null = null;
   #time = 0;
   #index = 0;
+  /** Jobs that are still to run. */
+  #live = 0;
 
   constructor(options: IuiSchedulerOptions = {}) {
     this.#source = options.source;
@@ -89,8 +91,7 @@ export class IuiScheduler {
 
   /** True when nothing is queued, which also means no frame is requested. */
   get isIdle(): boolean {
-    for (const queue of this.#queues.values()) if (queue.some((job) => job.live)) return false;
-    return true;
+    return this.#live === 0;
   }
 
   /** Runs once in the next frame. Returns a cancel function. */
@@ -98,7 +99,7 @@ export class IuiScheduler {
     return this.#add(phase, run, false);
   }
 
-  /** Runs every frame until cancelled. */
+  /** Runs every frame until cancelled. Not tied to a scope: hand the returned function to `iuiOwn` for that. */
   every(phase: IuiPhase, run: IuiFrameCallback): () => void {
     return this.#add(phase, run, true);
   }
@@ -116,6 +117,7 @@ export class IuiScheduler {
       for (const job of queue) job.live = false;
       queue.length = 0;
     }
+    this.#live = 0;
     this.#sleep();
   }
 
@@ -124,9 +126,12 @@ export class IuiScheduler {
     if (!queue) throw new IuiError("invalid-argument", `unknown phase "${String(phase)}"`);
     const job: Job = { run, repeat, live: true };
     queue.push(job);
+    this.#live++;
     this.#wake();
     return () => {
+      if (!job.live) return;
       job.live = false;
+      this.#live--;
       if (!this.#running && this.isIdle) this.#sleep();
     };
   }
@@ -166,7 +171,10 @@ export class IuiScheduler {
         for (let i = 0; i < size; i++) {
           const job = queue[i];
           if (!job?.live) continue;
-          if (!job.repeat) job.live = false;
+          if (!job.repeat) {
+            job.live = false;
+            this.#live--;
+          }
           try {
             job.run(frame);
           } catch (error) {
