@@ -34,16 +34,32 @@ interface Box {
 
 /** Collects colours of any number of pictures, then reduces them to a palette. */
 export class IuiPaletteBuilder {
-  /** 32 steps per channel. Every cell keeps the true sums, so flat colours survive unchanged. */
+  /** 32 steps per channel, with the true sums in every cell. */
   #cells = new Map<number, Cell>();
+  /** Colours as they are. Counting stops at a limit, beyond which no colour is worth a place of its own. */
+  #exact = new Map<number, number>();
+  #isComplete = true;
 
   add({ data }: IuiPixels): this {
     const cells = this.#cells;
     let lastKey = -1;
     let last: Cell | undefined;
+    let [run, runColor] = [0, -1];
+    const count = () => {
+      if (run === 0) return;
+      const known = this.#exact.get(runColor);
+      if (known === undefined && this.#exact.size >= MOST_EXACT) this.#isComplete = false;
+      else this.#exact.set(runColor, (known ?? 0) + run);
+    };
     for (let i = 0; i < data.length; i += 4) {
       if (data[i + 3]! < IUI_ALPHA_CUT) continue;
       const [r, g, b] = [data[i]!, data[i + 1]!, data[i + 2]!];
+      const color = (r << 16) | (g << 8) | b;
+      if (color !== runColor) {
+        count();
+        [run, runColor] = [0, color];
+      }
+      run++;
       const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
       if (key !== lastKey) {
         last = cells.get(key);
@@ -55,6 +71,7 @@ export class IuiPaletteBuilder {
       last!.g += g;
       last!.b += b;
     }
+    count();
     return this;
   }
 
@@ -68,7 +85,8 @@ export class IuiPaletteBuilder {
       return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)] as [number, number, number];
     });
     if (kept.length > limit) throw new IuiError("invalid-argument", "more colours to keep than the palette can hold");
-    const bins = [...this.#cells.values()].map((cell): Bin => ({ ...cell, at: mean(cell) }));
+    const { flat, bins } = this.#flat(limit - kept.length);
+    kept.push(...flat);
     const wanted = limit - kept.length;
     let centers = bins.length <= wanted ? bins.map((bin) => bin.at) : wanted > 0 ? refine(split(bins, wanted), bins) : [];
     centers = centers.map((center) => center.map(Math.round) as [number, number, number]);
@@ -77,7 +95,32 @@ export class IuiPaletteBuilder {
     const palette = [...unique.values()];
     return palette.length > 0 ? palette : [[0, 0, 0]];
   }
+
+  /**
+   * Colours that stay exactly as they are: all of them if there is room, otherwise those
+   * that fill large areas. `bins` holds the rest.
+   */
+  #flat(room: number): { flat: [number, number, number][]; bins: Bin[] } {
+    const split = (color: number): [number, number, number] => [color >> 16, (color >> 8) & 255, color & 255];
+    if (this.#isComplete && this.#exact.size <= room) return { flat: [...this.#exact.keys()].map(split), bins: [] };
+    let pixels = 0;
+    for (const { count } of this.#cells.values()) pixels += count;
+    const large = [...this.#exact].filter(([, count]) => count * 200 >= pixels).sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+    const flat = large.slice(0, Math.floor(room / 2));
+    const cells = new Map([...this.#cells].map(([key, cell]) => [key, { ...cell }]));
+    for (const [color, count] of flat) {
+      const [r, g, b] = split(color);
+      const cell = cells.get(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3))!;
+      cell.count -= count;
+      cell.r -= r * count;
+      cell.g -= g * count;
+      cell.b -= b * count;
+    }
+    return { flat: flat.map(([color]) => split(color)), bins: [...cells.values()].filter(({ count }) => count > 0).map((cell): Bin => ({ ...cell, at: mean(cell) })) };
+  }
 }
+
+const MOST_EXACT = 65_536;
 
 const mean = (cell: Cell): [number, number, number] => [cell.r / cell.count, cell.g / cell.count, cell.b / cell.count];
 

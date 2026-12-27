@@ -295,6 +295,11 @@ export class IuiTimeline {
     return this.#stopTick !== null;
   }
 
+  /** 1 while it runs forward, -1 while it runs back. */
+  get direction(): 1 | -1 {
+    return this.#direction;
+  }
+
   get rate(): number {
     return this.#rate;
   }

@@ -33,6 +33,9 @@ export function iuiPackSprites(frames: readonly IuiPixels[], options: IuiSpriteO
     throw new IuiError("invalid-argument", "all frames of a sprite sheet must have the same size");
   }
   const { padding = 0, maxSize = 4096 } = options;
+  for (const [name, value, least] of [["columns", options.columns ?? 1, 1], ["padding", padding, 0], ["maxSize", maxSize, 1]] as const) {
+    if (!Number.isInteger(value) || value < least) throw new IuiError("invalid-argument", `${name} must be a whole number of at least ${least}`);
+  }
   const [cellWidth, cellHeight] = [width + 2 * padding, height + 2 * padding];
   const fitAcross = Math.floor(maxSize / cellWidth);
   const fitDown = Math.floor(maxSize / cellHeight);

@@ -82,6 +82,22 @@ export interface IuiGifOptions {
   dither?: number;
 }
 
+/** Longest delay in hundredths of a second. */
+const LONGEST = 65535;
+
+interface Picture {
+  delay: number;
+  palette: IuiPalette;
+  /** Entry for "leave as it is", or -1. */
+  transparent: number;
+  indices: Uint8Array;
+  /** Colour of every pixel, -1 where it is see-through. */
+  next: Int32Array;
+  /** What was there before. `null` for an empty picture. */
+  shown: Int32Array | null;
+  wipes: boolean;
+}
+
 interface PendingFrame {
   pixels: IuiPixels;
   /** End of the frame on the running clock, in ms. */
@@ -114,7 +130,7 @@ export class IuiGifWriter {
     if (palette && (palette.length < 1 || palette.length > 256)) {
       throw new IuiError("invalid-argument", "a gif palette holds 1 to 256 colours");
     }
-    if (!(repeat >= 0)) throw new IuiError("invalid-argument", "repeat cannot be negative");
+    if (!(repeat >= 0) || (repeat !== Infinity && !Number.isInteger(repeat))) throw new IuiError("invalid-argument", "repeat must be a whole number, or Infinity");
     this.width = width;
     this.height = height;
     this.#options = options;
@@ -127,7 +143,7 @@ export class IuiGifWriter {
       out.bytes([0x21, 0xff, 11]);
       out.ascii("NETSCAPE2.0");
       out.bytes([3, 1]);
-      out.short(Number.isFinite(repeat) ? Math.min(65535, Math.round(repeat)) : 0);
+      out.short(Number.isFinite(repeat) ? Math.min(65535, repeat) : 0);
       out.byte(0);
     }
   }
@@ -157,13 +173,12 @@ export class IuiGifWriter {
     return this.#out.finish();
   }
 
-  /** Picture data waiting for its delay, which grows while following frames look the same. */
-  #frame: { delay: number; transparent: number; dispose: number; body: Uint8Array } | null = null;
+  /** Picture waiting for its delay and for what follows it, since that decides how it has to end. */
+  #frame: Picture | null = null;
 
   #write({ pixels, until }: PendingFrame): void {
     const delay = Math.max(2, Math.round(until / 10) - this.#written);
     this.#written += delay;
-    const { width, height } = this;
     const { data } = pixels;
     let seeThrough = false;
     for (let i = 3; i < data.length && !seeThrough; i += 4) seeThrough = data[i]! < IUI_ALPHA_CUT;
@@ -177,43 +192,48 @@ export class IuiGifWriter {
       throw new IuiError("invalid-argument", "a palette for see-through frames holds at most 255 colours");
     }
     const indices = iuiMapToPalette(pixels, palette, { dither: this.#options.dither ?? 0, transparent: Math.max(0, transparent) });
-    const wasSeeThrough = this.#frame?.dispose === 2;
     const color = (index: number) => {
       if (index === transparent) return -1;
       const [r, g, b] = palette[index]!;
       return (r << 16) | (g << 8) | b;
     };
     const next = Int32Array.from(indices, color);
-    const shown = this.#shown;
-
-    let [left, top, right, bottom] = [0, 0, width - 1, height - 1];
-    if (shown) {
-      [left, top, right, bottom] = [width, height, -1, -1];
-      for (let i = 0; i < next.length; i++) {
-        if (next[i] === shown[i]) continue;
-        const [x, y] = [i % width, Math.floor(i / width)];
-        left = Math.min(left, x);
-        right = Math.max(right, x);
-        top = Math.min(top, y);
-        bottom = Math.max(bottom, y);
-      }
-      if (right < 0 && this.#frame) {
-        this.#frame.delay += delay;
-        return;
-      }
+    let shown = this.#shown;
+    if (shown && this.#frame && next.every((value, i) => value === shown![i])) {
+      this.#frame.delay += delay;
+      return;
     }
-    // Uncovering pixels is only possible by wiping, which rules out partial frames on both sides.
-    const wipes = seeThrough || wasSeeThrough;
-    if (wipes) [left, top, right, bottom] = [0, 0, width - 1, height - 1];
+    // A pixel can only be uncovered by wiping the whole picture, which is up to the frame before.
+    if (shown && next.some((value, i) => value === -1 && shown![i] !== -1)) {
+      this.#frame!.wipes = true;
+      shown = null;
+    }
     this.#flushFrame();
+    this.#frame = { delay, palette, transparent, indices, next, shown, wipes: false };
+    this.#shown = next;
+  }
 
+  /** Writes only what changed, or everything when the frame has to wipe the picture afterwards. */
+  #encode({ palette, transparent, indices, next, shown, wipes }: Picture): Uint8Array {
+    const { width, height } = this;
+    let [left, top, right, bottom] = [width, height, -1, -1];
+    const isSame = (i: number) => next[i] === (shown ? shown[i] : -1);
+    for (let i = 0; i < next.length; i++) {
+      if (isSame(i)) continue;
+      const [x, y] = [i % width, Math.floor(i / width)];
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+    if (right < 0) [left, top, right, bottom] = [0, 0, 0, 0];
+    if (wipes) [left, top, right, bottom] = [0, 0, width - 1, height - 1];
     const [w, h] = [right - left + 1, bottom - top + 1];
     const part = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const at = (y + top) * width + x + left;
-        const same = !wipes && shown !== null && transparent >= 0 && next[at] === shown[at];
-        part[y * w + x] = same ? transparent : indices[at]!;
+        part[y * w + x] = transparent >= 0 && isSame(at) ? transparent : indices[at]!;
       }
     }
     const bits = bitsFor(palette.length + (transparent >= 0 ? 1 : 0));
@@ -223,8 +243,7 @@ export class IuiGifWriter {
     body.byte(0x80 | (bits - 1));
     for (let i = 0; i < 1 << bits; i++) body.bytes(palette[i] ?? [0, 0, 0]);
     iuiCompressIndices(part, bits, body);
-    this.#frame = { delay, transparent, dispose: seeThrough ? 2 : 1, body: body.finish() };
-    this.#shown = next;
+    return body.finish();
   }
 
   #flushFrame(): void {
@@ -232,10 +251,15 @@ export class IuiGifWriter {
     if (!frame) return;
     this.#frame = null;
     const out = this.#out;
-    out.bytes([0x21, 0xf9, 4, (frame.dispose << 2) | (frame.transparent >= 0 ? 1 : 0)]);
-    out.short(Math.min(65535, frame.delay));
-    out.byte(Math.max(0, frame.transparent));
-    out.byte(0);
-    out.bytes(frame.body);
+    const body = this.#encode(frame);
+    // One frame can stay for about eleven minutes. A longer one is written several times.
+    for (let left = frame.delay; left > 0; left -= LONGEST) {
+      const wipes = frame.wipes && left <= LONGEST;
+      out.bytes([0x21, 0xf9, 4, ((wipes ? 2 : 1) << 2) | (frame.transparent >= 0 ? 1 : 0)]);
+      out.short(Math.min(LONGEST, left));
+      out.byte(Math.max(0, frame.transparent));
+      out.byte(0);
+      out.bytes(body);
+    }
   }
 }

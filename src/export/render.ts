@@ -60,7 +60,7 @@ export async function* iuiRenderFrames(
   const times = iuiFrameTimes({ duration: options.duration ?? Math.max(0, whole - start), fps });
   const raster = options.background === undefined ? { scale } : { scale, background: options.background };
   const resume = timeline.time;
-  const wasPlaying = timeline.isPlaying;
+  const { isPlaying: wasPlaying, direction } = timeline;
   if (wasPlaying) timeline.pause();
   try {
     for (const frame of times) {
@@ -74,7 +74,7 @@ export async function* iuiRenderFrames(
     }
   } finally {
     timeline.seek(resume, { silent: true });
-    if (wasPlaying) timeline.play();
+    if (wasPlaying) direction === 1 ? timeline.play() : timeline.reverse();
   }
 }
 
