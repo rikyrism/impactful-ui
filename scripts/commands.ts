@@ -37,6 +37,16 @@ function number(flags: Flags, name: string, fallback?: number): number | undefin
   return text.trim() !== "" && Number.isFinite(value) ? value : fail(`--${name} needs a number, not "${text}"`);
 }
 
+function positive(flags: Flags, name: string, fallback: number): number {
+  const value = number(flags, name, fallback);
+  return value > 0 ? value : fail(`--${name} must be above zero`);
+}
+
+function whole(flags: Flags, name: string, fallback: number): number {
+  const value = number(flags, name, fallback);
+  return Number.isInteger(value) && value > 0 ? value : fail(`--${name} must be a whole number above zero`);
+}
+
 function choice<T extends string>(flags: Flags, name: string, options: readonly T[], fallback: T): T {
   const text = flags[name] ?? fallback;
   return options.includes(text as T) ? (text as T) : fail(`--${name} must be one of ${options.join(", ")}`);
@@ -48,6 +58,17 @@ async function save(path: string, content: string | Uint8Array): Promise<string>
   await mkdir(dirname(resolve(path)), { recursive: true });
   await writeFile(path, content);
   return `wrote ${path} (${typeof content === "string" ? Buffer.byteLength(content) : content.length} bytes)`;
+}
+
+async function readJson(path: string): Promise<object> {
+  const text = await readFile(path, "utf8").catch(() => fail(`cannot read ${path}`));
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    // Reported below, like any other content that is no object.
+  }
+  return typeof value === "object" && value !== null ? value : fail(`${path} is not a JSON file with an animation`);
 }
 
 const isType = (value: unknown, method: string) => typeof value === "object" && value !== null && typeof (value as Record<string, unknown>)[method] === "function";
@@ -65,16 +86,23 @@ async function loadScene(path: string): Promise<{ stage: iui.IuiStage; timeline:
 }
 
 const EXPORT_FLAGS = ["out", "fps", "duration", "scale", "background"] as const;
-const renderOptions = (flags: Flags): iui.IuiRenderOptions => ({
-  fps: number(flags, "fps", 25),
-  duration: number(flags, "duration"),
-  scale: number(flags, "scale", 1),
-  background: flags.background,
-});
+/** `skipped` collects what could not be drawn in any of the frames. */
+const renderOptions = (flags: Flags, skipped: Set<string>): iui.IuiRenderOptions & { fps: number } => {
+  const look = { scale: positive(flags, "scale", 1), ...(flags.background === undefined ? {} : { background: flags.background }) };
+  return {
+    fps: number(flags, "fps", 25),
+    duration: number(flags, "duration"),
+    capture(stage) {
+      const pixels = stage.toPixels(look);
+      for (const kind of pixels.skipped) skipped.add(kind);
+      return pixels;
+    },
+  };
+};
 
-const skippedNote = (stage: iui.IuiStage): string => {
-  const { skipped } = stage.toPixels();
-  return skipped.length > 0 ? `\nnot drawn outside a browser: ${[...new Set(skipped)].join(", ")}` : "";
+const skippedNote = (skipped: Iterable<string>): string => {
+  const kinds = [...skipped];
+  return kinds.length > 0 ? `\nnot drawn outside a browser: ${kinds.join(", ")}` : "";
 };
 
 /** Files below the given paths, sorted so that every run reports in the same order. */
@@ -238,7 +266,8 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
           timeline.seek(number(flags, "time", 0), { silent: true });
           if (/\.svg$/i.test(out)) return { text: await save(out, stage.toSvg()) };
           if (!/\.png$/i.test(out)) fail("--out must end in .svg or .png");
-          return { text: (await save(out, await iui.iuiEncodePng(stage.toPixels({ scale: number(flags, "scale", 1) })))) + skippedNote(stage) };
+          const pixels = stage.toPixels({ scale: positive(flags, "scale", 1) });
+          return { text: (await save(out, await iui.iuiEncodePng(pixels))) + skippedNote(pixels.skipped) };
         },
       },
     },
@@ -257,11 +286,11 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
           const [width, gap] = [number(flags, "width", 200), number(flags, "gap", 16)];
           const layouts: Record<string, () => iui.IuiSpaceLayout> = {
             ring: () => iui.iuiRingLayout(width, { gap }),
-            grid: () => iui.iuiGridLayout(number(flags, "columns", Math.ceil(Math.sqrt(count))), width + gap, width + gap),
+            grid: () => iui.iuiGridLayout(whole(flags, "columns", Math.ceil(Math.sqrt(count))), width + gap, width + gap),
             ball: () => iui.iuiBallLayout(number(flags, "radius", 300)),
             flow: () => iui.iuiFlowLayout(Math.floor(count / 2)),
           };
-          const layout = (layouts[kind] ?? fail(`there is no layout "${kind}"; known: ${Object.keys(layouts).join(", ")}`))();
+          const layout = (Object.hasOwn(layouts, kind) ? layouts[kind]! : fail(`there is no layout "${kind}"; known: ${Object.keys(layouts).join(", ")}`))();
           const places = Array.from({ length: count }, (_, i) => {
             const place = layout(i, count);
             const { x, y, z, rotateX, rotateY, rotateZ } = Object.fromEntries(Object.entries(place).map(([key, value]) => [key, tidy(value, 2)])) as typeof place;
@@ -304,7 +333,7 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
         about: "Describe a vector clip and what in it cannot be shown",
         needs: 1,
         async run([path = ""]) {
-          const { width, height, fps, duration, markers, warnings, images } = new iui.IuiVectorClip(await readFile(path, "utf8"));
+          const { width, height, fps, duration, markers, warnings, images } = new iui.IuiVectorClip(await readJson(path));
           const data = { width, height, fps, duration, markers, images, warnings };
           return { data, text: [`${width} by ${height}, ${tidy(duration, 1)}ms at ${fps} frames per second`, ...markers.map(({ name, time }) => `marker ${name} at ${tidy(time, 1)}ms`), ...images.map(({ id }) => `needs image ${id}`), ...warnings.map((text) => `not supported: ${text}`)].join("\n") };
         },
@@ -343,6 +372,7 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
         flags: ["from", "to"],
         run([source = ""], flags) {
           const value = iui.iuiIntegrate(iui.iuiParseExpression(source), number(flags, "from") ?? fail("--from is missing"), number(flags, "to") ?? fail("--to is missing"));
+          if (!Number.isFinite(value)) fail("there is no finite area between these limits");
           return { data: value, text: String(tidy(value, 10)) };
         },
       },
@@ -358,9 +388,11 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
         flags: [...EXPORT_FLAGS, "colors", "dither", "repeat"],
         async run([path = ""], flags) {
           const out = flags.out ?? fail("--out is missing");
+          if (!/\.gif$/i.test(out)) fail("--out must end in .gif");
+          const skipped = new Set<string>();
           const { stage, timeline } = await loadScene(path);
-          const bytes = await iui.iuiExportGif(stage, timeline, { ...renderOptions(flags), colors: number(flags, "colors"), dither: number(flags, "dither"), repeat: number(flags, "repeat") });
-          return { text: (await save(out, bytes)) + skippedNote(stage) };
+          const bytes = await iui.iuiExportGif(stage, timeline, { ...renderOptions(flags, skipped), colors: number(flags, "colors"), dither: number(flags, "dither"), repeat: number(flags, "repeat") });
+          return { text: (await save(out, bytes)) + skippedNote(skipped) };
         },
       },
       frames: {
@@ -372,11 +404,12 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
           const out = flags.out ?? fail("--out is missing");
           const { stage, timeline } = await loadScene(path);
           let count = 0;
-          for await (const { index, pixels } of iui.iuiRenderFrames(stage, timeline, renderOptions(flags))) {
+          const skipped = new Set<string>();
+          for await (const { index, pixels } of iui.iuiRenderFrames(stage, timeline, renderOptions(flags, skipped))) {
             await save(`${out}/frame-${String(index).padStart(5, "0")}.png`, await iui.iuiEncodePng(pixels));
             count++;
           }
-          return { text: `wrote ${count} frames to ${out}${skippedNote(stage)}` };
+          return { text: `wrote ${count} frames to ${out}${skippedNote(skipped)}` };
         },
       },
       sprites: {
@@ -389,7 +422,8 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
           const name = flags.name ?? "sprite";
           if (!/^[a-z][\w-]*$/i.test(name)) fail("--name must be a plain word");
           const { stage, timeline } = await loadScene(path);
-          const options = renderOptions(flags);
+          const skipped = new Set<string>();
+          const options = renderOptions(flags, skipped);
           const frames: iui.IuiPixels[] = [];
           for await (const { pixels } of iui.iuiRenderFrames(stage, timeline, options)) frames.push(pixels);
           // One row can be played by CSS alone. Longer clips come with a list of places instead.
@@ -398,9 +432,9 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
           const isRow = packed.sheets.length === 1 && packed.columns >= frames.length;
           const lines: string[] = [];
           for (const [i, sheet] of packed.sheets.entries()) lines.push(await save(`${out}/${name}${packed.sheets.length > 1 ? `-${i}` : ""}.png`, await iui.iuiEncodePng(sheet)));
-          if (isRow) lines.push(await save(`${out}/${name}.css`, iui.iuiSpriteCss(name, packed, options.duration ?? timeline.duration, `${name}.png`)));
+          if (isRow) lines.push(await save(`${out}/${name}.css`, iui.iuiSpriteCss(name, packed, (frames.length * 1000) / options.fps, `${name}.png`)));
           else lines.push(await save(`${out}/${name}.json`, JSON.stringify(packed.sprites)));
-          return { text: lines.join("\n") + skippedNote(stage) };
+          return { text: lines.join("\n") + skippedNote(skipped) };
         },
       },
     },
@@ -413,6 +447,7 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
         about: "Write a light and dark theme for one brand colour",
         flags: ["accent", "radius", "out"],
         async run(_words, flags) {
+          if (number(flags, "radius", 0) < 0) fail("--radius cannot be negative");
           const css = iui.iuiThemeCss({ accent: flags.accent, radius: number(flags, "radius") });
           return { text: flags.out ? await save(flags.out, css) : css };
         },
