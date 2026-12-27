@@ -28,6 +28,8 @@ export class IuiOrbit {
   #speeds = { yaw: new IuiVelocityTracker(), pitch: new IuiVelocityTracker() };
   #stops: (() => void)[] = [];
 
+  #forget: () => void;
+
   constructor(camera: IuiCamera, options: IuiOrbitOptions = {}) {
     this.camera = camera;
     const [dx, dy, dz] = [camera.x - camera.targetX, camera.y - camera.targetY, camera.z - camera.targetZ];
@@ -45,7 +47,7 @@ export class IuiOrbit {
     this.distance = new IuiMover(this.#reach(distance), mover);
     for (const part of [this.yaw, this.pitch, this.distance]) this.#stops.push(part.onChange(() => this.#place()));
     this.#place();
-    iuiOwn(() => this.dispose());
+    this.#forget = iuiOwn(() => this.dispose());
   }
 
   /** Begins or continues a gesture with one finger or the mouse. Two fingers zoom. */
@@ -144,6 +146,7 @@ export class IuiOrbit {
   }
 
   dispose(): void {
+    this.#forget();
     for (const stop of this.#stops.splice(0)) stop();
     for (const part of [this.yaw, this.pitch, this.distance]) part.dispose();
   }

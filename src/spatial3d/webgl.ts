@@ -65,6 +65,8 @@ export class IuiWebglSpace {
   #meshes = new Map<IuiGeometry | readonly IuiVec3[], Uploaded>();
   #stops: (() => void)[] = [];
 
+  #forget: () => void;
+
   constructor(canvas: HTMLCanvasElement, world: IuiSpaceGroup, camera: IuiCamera) {
     const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: true });
     if (!gl) throw new IuiError("unsupported", "WebGL is not available; draw the same world with IuiSpaceView instead");
@@ -84,7 +86,7 @@ export class IuiWebglSpace {
       () => canvas.removeEventListener("webglcontextlost", lost),
       () => canvas.removeEventListener("webglcontextrestored", restored),
     );
-    iuiOwn(() => this.dispose());
+    this.#forget = iuiOwn(() => this.dispose());
   }
 
   static isSupported(document: Document | undefined = globalThis.document): boolean {
@@ -181,6 +183,7 @@ export class IuiWebglSpace {
   }
 
   dispose(): void {
+    this.#forget();
     for (const stop of this.#stops.splice(0)) stop();
     for (const { buffer } of this.#meshes.values()) this.#gl.deleteBuffer(buffer);
     this.#meshes.clear();

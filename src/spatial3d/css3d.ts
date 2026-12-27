@@ -16,6 +16,8 @@ export class IuiCssSpace {
   #hostStyle: string | null;
   #stop: () => void;
 
+  #forget: () => void;
+
   constructor(host: HTMLElement, camera: IuiCamera, options: { scheduler?: IuiScheduler } = {}) {
     this.host = host;
     this.camera = camera;
@@ -35,7 +37,7 @@ export class IuiCssSpace {
     if (overflow === "visible") host.style.overflow = "hidden";
     host.appendChild(this.layer);
     this.#stop = (options.scheduler ?? iuiDefaultScheduler()).every("render", () => this.update());
-    iuiOwn(() => this.dispose());
+    this.#forget = iuiOwn(() => this.dispose());
   }
 
   /** Moves an element into the space and ties it to a node. */
@@ -80,6 +82,7 @@ export class IuiCssSpace {
   }
 
   dispose(): void {
+    this.#forget();
     this.#stop();
     for (const element of [...this.#items.keys()]) this.detach(element);
     this.layer.remove();
