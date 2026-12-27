@@ -50,7 +50,8 @@ export interface Leak {
 export function scanText(text: string, where: string): Leak[] {
   const leaks: Leak[] = [];
   text.split("\n").forEach((content, i) => {
-    const words = (content.normalize("NFKD").replace(/\p{M}/gu, "").match(/[A-Z]+(?![a-z])\d*|[A-Z]?[a-z]+\d*|\d+[a-z]*/g) ?? []).map((word) => word.toLowerCase());
+    const words = (content.normalize("NFKD").replace(/\p{M}/gu, "").match(/[A-Z]+(?![a-z])\d*|[A-Z]?[a-z]+\d*|\d+[a-z]*|[,;:()!?]/g) ?? []).map((word) => word.toLowerCase());
+    // Signs that part a sentence stay in the list, so that names are not put together across them.
     const add = (found: string) => leaks.push({ where, line: i + 1, text: found });
     words.forEach((word, at) => {
       if (WORDS.has(seal(word))) add(word);
