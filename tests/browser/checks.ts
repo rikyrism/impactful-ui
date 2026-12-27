@@ -605,6 +605,49 @@ check("timeline hooks respect the delay and less motion", async () => {
   }
 });
 
+check("a webgl canvas keeps its size, and shared cameras update every view", async () => {
+  const canvas = room('<canvas width="300" height="150"></canvas>').firstElementChild as HTMLCanvasElement;
+  const ratio = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+  Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+  try {
+    const camera = new iui.IuiCamera();
+    const view = new iui.IuiWebglSpace(canvas, new iui.IuiSpaceGroup(), camera);
+    for (let i = 0; i < 4; i++) view.render();
+    equal([canvas.width, canvas.height, canvas.clientWidth], [600, 300, 300], "size");
+    view.dispose();
+  } finally {
+    if (ratio) Object.defineProperty(window, "devicePixelRatio", ratio);
+  }
+});
+
+check("an svg stage fills its place and broken pictures do no harm", async () => {
+  const place = room();
+  const stage = new iui.IuiStage({ width: 300, height: 100 });
+  const picture = new Image();
+  picture.src = "/nothing-here.png";
+  await picture.decode().catch(() => {});
+  const blank = document.createElement("canvas");
+  blank.width = 0;
+  const last = new iui.IuiRect({ width: 300, height: 100, fill: "#f00" });
+  stage.add(new iui.IuiImage({ source: picture, width: 10, height: 10 }), new iui.IuiImage({ source: blank, width: 10, height: 10 }), last);
+  stage.mount(place, { renderer: "svg" });
+  const box = place.firstElementChild!.getBoundingClientRect();
+  equal([box.width, box.height], [600, 200], "size of the svg");
+  stage.mount(place);
+  await frames(2);
+  equal([...(place.firstElementChild as HTMLCanvasElement).getContext("2d")!.getImageData(5, 5, 1, 1).data], [255, 0, 0, 255], "what comes after the broken picture");
+  stage.unmount();
+});
+
+check("an element attached to space twice comes back whole", () => {
+  const host = room('<div style="width:200px;height:200px"></div><p style="color:red">x</p>');
+  const [frameBox, text] = [...host.children] as [HTMLElement, HTMLElement];
+  const space = new iui.IuiCssSpace(frameBox, new iui.IuiCamera(), { scheduler: steady() });
+  space.attach(text, new iui.IuiSpaceGroup()).attach(text, new iui.IuiSpaceGroup());
+  space.dispose();
+  equal([text.parentElement === host, text.getAttribute("style")], [true, "color:red"], "place and style");
+});
+
 check("server output is taken over without complaints", async () => {
   function Demo() {
     const x = r.useIuiSpring(1);
