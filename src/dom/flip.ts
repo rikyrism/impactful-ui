@@ -27,11 +27,11 @@ interface Distortion {
   scaleX: number;
   scaleY: number;
   /** Page position of a point: `scale * point + shift`. */
-  shiftX: number;
-  shiftY: number;
+  moveX: number;
+  moveY: number;
 }
 
-const STILL: Distortion = { scaleX: 1, scaleY: 1, shiftX: 0, shiftY: 0 };
+const STILL: Distortion = { scaleX: 1, scaleY: 1, moveX: 0, moveY: 0 };
 
 /**
  * Transform that makes an element lying at `rest` appear at `wanted`, although its
@@ -42,10 +42,10 @@ export function iuiFlipTransform(rest: IuiBox, wanted: IuiBox, outer: Distortion
   const scaleY = rest.height > 0 ? wanted.height / rest.height / outer.scaleY : 1;
   const [cx, cy] = [rest.x + rest.width / 2, rest.y + rest.height / 2];
   const [wx, wy] = [wanted.x + wanted.width / 2, wanted.y + wanted.height / 2];
-  const x = (wx - (outer.scaleX * cx + outer.shiftX)) / outer.scaleX;
-  const y = (wy - (outer.scaleY * cy + outer.shiftY)) / outer.scaleY;
+  const x = (wx - (outer.scaleX * cx + outer.moveX)) / outer.scaleX;
+  const y = (wy - (outer.scaleY * cy + outer.moveY)) / outer.scaleY;
   const [totalX, totalY] = [scaleX * outer.scaleX, scaleY * outer.scaleY];
-  return { x, y, scaleX, scaleY, result: { scaleX: totalX, scaleY: totalY, shiftX: wx - totalX * cx, shiftY: wy - totalY * cy } };
+  return { x, y, scaleX, scaleY, result: { scaleX: totalX, scaleY: totalY, moveX: wx - totalX * cx, moveY: wy - totalY * cy } };
 }
 
 interface Item {
