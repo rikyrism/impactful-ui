@@ -1,0 +1,500 @@
+import { StrictMode, createElement as h, useState } from "react";
+import { createRoot, hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
+import { IuiMotionGuard, iuiMotionGuard } from "../../src/craft/index.ts";
+import * as iui from "../../src/index.ts";
+import * as r from "../../src/react/index.ts";
+
+const checks: { name: string; run: () => unknown }[] = [];
+const check = (name: string, run: () => unknown) => void checks.push({ name, run });
+const shots: Record<string, string> = {};
+
+function near(actual: number, expected: number, tolerance: number, what = "value"): void {
+  if (!(Math.abs(actual - expected) <= tolerance)) throw new Error(`${what} is ${actual}, not within ${tolerance} of ${expected}`);
+}
+function equal(actual: unknown, expected: unknown, what = "value"): void {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`${what} is ${JSON.stringify(actual)}, not ${JSON.stringify(expected)}`);
+}
+const frame = () => new Promise<number>((done) => requestAnimationFrame(done));
+const frames = async (count: number) => {
+  for (let i = 0; i < count; i++) await frame();
+};
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+async function until(test: () => boolean, what: string, limit = 3000): Promise<void> {
+  const start = performance.now();
+  while (!test()) {
+    if (performance.now() - start > limit) throw new Error(`${what} did not happen within ${limit}ms`);
+    await frame();
+  }
+}
+
+/** Fresh place on the page for one check. */
+function room(html = ""): HTMLElement {
+  const element = document.createElement("div");
+  element.style.cssText = "position:absolute;left:0;top:0;width:600px";
+  element.innerHTML = html;
+  document.body.replaceChildren(element);
+  return element;
+}
+
+/** Mean difference per channel, 0 to 255, over what is seen on white. */
+function difference(a: Uint8ClampedArray, b: Uint8ClampedArray): { mean: number; far: number } {
+  equal(a.length, b.length, "picture size");
+  let [sum, far] = [0, 0];
+  for (let i = 0; i < a.length; i += 4) {
+    let most = 0;
+    for (let c = 0; c < 3; c++) {
+      const seen = (d: Uint8ClampedArray) => (d[i + c]! * d[i + 3]!) / 255 + 255 - d[i + 3]!;
+      most = Math.max(most, Math.abs(seen(a) - seen(b)));
+    }
+    sum += most;
+    if (most > 40) far++;
+  }
+  return { mean: sum / (a.length / 4), far: far / (a.length / 4) };
+}
+
+const SIZE = { width: 240, height: 180 };
+function scene(): iui.IuiStage {
+  const stage = new iui.IuiStage({ ...SIZE, background: "#fffaf0" });
+  const picture = { width: 2, height: 2, data: new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 128]) };
+  stage.add(
+    new iui.IuiRect({ x: 10, y: 10, width: 70, height: 50, radius: 12, fill: { type: "linear", from: { x: 0, y: 0 }, to: { x: 70, y: 50 }, stops: [{ at: 0, color: "#0f766e" }, { at: 1, color: "#fde047" }] } }),
+    new iui.IuiEllipse({ x: 130, y: 40, radiusX: 34, radiusY: 24, rotation: 25, fill: { type: "radial", center: { x: 0, y: 0 }, radius: 34, stops: [{ at: 0, color: "#fff" }, { at: 1, color: "#be123c" }] }, stroke: "#111", strokeWidth: 3 }),
+    new iui.IuiStar({ x: 200, y: 40, points: 5, radius: 28, fill: "#7c2d12", blend: "multiply" }),
+    new iui.IuiPathShape({ path: "M10 90 C40 60 70 150 110 90", stroke: "#1d4ed8", strokeWidth: 7, cap: "round", dash: [14, 10], fill: null } as never),
+    new iui.IuiGroup({
+      x: 130,
+      y: 80,
+      opacity: 0.5,
+      clip: iui.IuiPath.parse("M0 0H60V60H0Z"),
+      children: [new iui.IuiRect({ width: 50, height: 50, fill: "#f00" }), new iui.IuiRect({ x: 25, y: 25, width: 50, height: 50, fill: "#00f" })],
+    }),
+    new iui.IuiImage({ x: 205, y: 90, width: 30, height: 30, source: picture } as never),
+    new iui.IuiRect({ x: 20, y: 130, width: 90, height: 30, rotation: -8, skew: 12, fill: "#15803d", opacity: 0.7, blend: "screen" }),
+    new iui.IuiArc({ x: 200, y: 145, radius: 26, innerRadius: 12, from: -90, to: 150, fill: "#a21caf" }),
+  );
+  return stage;
+}
+
+check("canvas shows the same as the software renderer", () => {
+  const stage = scene();
+  const container = room();
+  stage.mount(container, { renderer: "canvas", fit: "none", maxRatio: 1 });
+  const canvas = container.querySelector("canvas")!;
+  equal([canvas.width, canvas.height], [240, 180], "canvas size");
+  shots.canvas = canvas.toDataURL();
+  const { data } = canvas.getContext("2d")!.getImageData(0, 0, 240, 180);
+  const software = stage.toPixels();
+  equal(software.skipped, [], "skipped");
+  const { mean, far } = difference(data, software.data);
+  near(mean, 0, 1.2, "mean difference");
+  near(far, 0, 0.006, "share of pixels far off");
+});
+
+check("svg shows the same as the software renderer", async () => {
+  const stage = scene();
+  const container = room();
+  stage.mount(container, { renderer: "svg", fit: "none" });
+  if (!container.querySelector("svg path, svg rect")) throw new Error("the svg is empty");
+  const image = new Image();
+  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(stage.toSvg())}`;
+  await image.decode();
+  const canvas = Object.assign(document.createElement("canvas"), SIZE);
+  const context = canvas.getContext("2d")!;
+  context.drawImage(image, 0, 0);
+  shots.svg = canvas.toDataURL();
+  const { mean, far } = difference(context.getImageData(0, 0, 240, 180).data, stage.toPixels().data);
+  near(mean, 0, 1.5, "mean difference");
+  near(far, 0, 0.012, "share of pixels far off");
+});
+
+check("a mounted stage redraws once after a change and stays quiet otherwise", async () => {
+  const stage = new iui.IuiStage({ width: 20, height: 20 });
+  const box = new iui.IuiRect({ width: 20, height: 20, fill: "#f00" });
+  stage.add(box);
+  const container = room();
+  stage.mount(container, { fit: "none", maxRatio: 1 });
+  const context = container.querySelector("canvas")!.getContext("2d")!;
+  let clears = 0;
+  const clear = context.clearRect.bind(context);
+  context.clearRect = (...args) => (clears++, clear(...args));
+  await frames(3);
+  const before = clears;
+  box.fill = "#00f";
+  box.x = 1;
+  box.x = 0;
+  await frames(4);
+  equal([...context.getImageData(5, 5, 1, 1).data], [0, 0, 255, 255], "colour");
+  if (clears - before > 1) throw new Error(`drew ${clears - before} times`);
+  stage.unmount();
+  equal(container.childElementCount, 0, "children after unmount");
+});
+
+check("pointer events reach the shape below them", async () => {
+  const stage = new iui.IuiStage({ width: 100, height: 100 });
+  const box = new iui.IuiRect({ x: 50, y: 50, width: 40, height: 40, fill: "#f00", interactive: true });
+  stage.add(box);
+  const container = room();
+  container.style.width = "200px";
+  stage.mount(container);
+  const canvas = container.querySelector("canvas")!;
+  near(canvas.getBoundingClientRect().width, 200, 0.5, "width");
+  let clicks = 0;
+  box.on("click" as never, () => clicks++);
+  const fire = (type: string, x: number, y: number) => canvas.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0, buttons: type === "pointerup" ? 0 : 1, bubbles: true }));
+  fire("pointerdown", 140, 140);
+  fire("pointerup", 140, 140);
+  fire("pointerdown", 20, 20);
+  fire("pointerup", 20, 20);
+  equal(clicks, 1, "clicks");
+});
+
+check("text on canvas is measured as the browser draws it", () => {
+  const context = document.createElement("canvas").getContext("2d")!;
+  context.font = "400 20px sans-serif";
+  const font = { family: "sans-serif", size: 20 };
+  near(iui.iuiMeasureText("Halo dunia, WAVE", font), context.measureText("Halo dunia, WAVE").width, 0.01, "width");
+  equal(iui.iuiLayoutText("one two three four", font, { maxWidth: 80 }).every(({ width }) => width <= 80), true, "lines fit");
+});
+
+const turned = { x: 40, y: -20, z: 60, rotateX: 25, rotateY: -35, rotateZ: 15 };
+check("css space puts elements where the camera sees them", async () => {
+  const host = room();
+  Object.assign(host.style, { width: "400px", height: "300px" });
+  const camera = new iui.IuiCamera({ perspective: 700, x: 90, y: -50, targetX: 10 });
+  const space = new iui.IuiCssSpace(host, camera);
+  const element = document.createElement("div");
+  Object.assign(element.style, { width: "120px", height: "80px" });
+  const corners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => {
+    const dot = document.createElement("i");
+    dot.style.cssText = `position:absolute;width:0;height:0;left:${x! * 100}%;top:${y! * 100}%`;
+    element.append(dot);
+    return { dot, x: x! * 120 - 60, y: y! * 80 - 40, z: 0 };
+  });
+  const world = new iui.IuiSpaceGroup({ rotateY: 20, scale: 1.2 });
+  const node = new iui.IuiSpaceNode(turned);
+  world.add(node);
+  space.attach(element, node);
+  space.update();
+  for (const { dot, ...point } of corners) {
+    const seen = camera.project(iui.iuiMatrix4Apply(node.worldMatrix, point))!;
+    const box = dot.getBoundingClientRect();
+    near(box.x, 200 + seen.x, 0.1, "x");
+    near(box.y, 150 + seen.y, 0.1, "y");
+  }
+  space.dispose();
+  equal(host.contains(element), false, "attached after dispose");
+});
+
+check("webgl covers the same pixels as the painter", () => {
+  const camera = new iui.IuiCamera({ perspective: 600, x: 60, y: -80 });
+  const view = new iui.IuiSpaceView({ width: 200, height: 200, camera });
+  view.world.add(new iui.IuiMesh({ geometry: iui.iuiBoxGeometry(80, 60, 70), ...turned, x: 0, y: 0, z: 0, fill: "#d97706" }));
+  const stage = new iui.IuiStage({ width: 200, height: 200, background: "#ffffff" });
+  stage.add(view);
+  const canvas = Object.assign(document.createElement("canvas"), { width: 200, height: 200 });
+  canvas.style.cssText = "width:200px;height:200px";
+  room().append(canvas);
+  const space = new iui.IuiWebglSpace(canvas, view.world, camera);
+  space.render();
+  const flat = Object.assign(document.createElement("canvas"), { width: 200, height: 200 });
+  const context = flat.getContext("2d", { willReadFrequently: true })!;
+  context.drawImage(canvas, 0, 0, 200, 200);
+  shots.webgl = canvas.toDataURL();
+  const { mean, far } = difference(context.getImageData(0, 0, 200, 200).data, stage.toPixels().data);
+  space.dispose();
+  near(mean, 0, 6, "mean difference");
+  near(far, 0, 0.02, "share of pixels far off");
+});
+
+check("timelines move page elements and put them back", () => {
+  const box = room('<div id="b" style="width:100px;height:50px;transform:rotate(10deg);color:rgb(255,0,0)"></div>').firstElementChild as HTMLElement;
+  const before = box.getAttribute("style");
+  const timeline = new iui.IuiTimeline({ defaults: { ease: "linear" } }).to(box, { x: 100, opacity: 0, color: "#0000ff", width: 200 }, { duration: 1000 });
+  timeline.seek(500);
+  const style = getComputedStyle(box);
+  equal(style.opacity, "0.5", "opacity");
+  equal(style.width, "150px", "width");
+  near(new DOMMatrix(style.transform).e, 50, 0.01, "x");
+  near(new DOMMatrix(style.transform).b, Math.sin(Math.PI / 18), 1e-4, "own turn");
+  timeline.revert();
+  const tidy = (text: string | null) => text!.replace(/\s|;$/g, "").split(";").sort();
+  equal(tidy(box.getAttribute("style")), tidy(before), "style after revert");
+});
+
+check("timelines play in real time", async () => {
+  const target = { x: 0 };
+  const timeline = new iui.IuiTimeline().to(target, { x: 1 }, { duration: 150 });
+  const start = performance.now();
+  timeline.play();
+  equal(await timeline.finished, true, "completed");
+  near(performance.now() - start, 150, 60, "time");
+  equal(target.x, 1);
+});
+
+check("css easings are accepted by the browser", () => {
+  for (const name of iui.iuiEaseNames()) {
+    let css = "";
+    try {
+      css = iui.iuiEaseToCss(name);
+    } catch {
+      css = iui.iuiEaseToCss(iui.iuiResolveEase(name));
+    }
+    if (!CSS.supports("transition-timing-function", css)) throw new Error(`${name}: ${css}`);
+  }
+  const style = document.createElement("style");
+  style.textContent = iui.iuiThemeCss({ accent: "#0f766e" });
+  room().append(style);
+  const root = getComputedStyle(document.documentElement);
+  if (root.getPropertyValue("--iui-accent").trim() === "") throw new Error("the theme sets no accent");
+});
+
+/** Scheduler that only moves when told to. */
+const manual = () => {
+  const source = iui.iuiManualSource();
+  return { scheduler: new iui.IuiScheduler({ source, maxDelta: 1e6 }), source };
+};
+const boxOf = (element: Element) => {
+  const { x, y, width, height } = element.getBoundingClientRect();
+  return { x, y, width, height };
+};
+const sameBox = (a: ReturnType<typeof boxOf>, b: ReturnType<typeof boxOf>, what: string, tolerance = 0.1) => {
+  for (const key of ["x", "y", "width", "height"] as const) near(a[key], b[key], tolerance, `${what} ${key}`);
+};
+
+check("layout moves start at the old place and end at the new one", async () => {
+  const root = room(`<style>.p{position:absolute;left:10px;top:10px;width:100px;height:80px;border-radius:10px}.p.on{left:200px;top:150px;width:300px;height:120px}
+    .c{position:absolute;left:10px;top:10px;width:40px;height:20px;transform:rotate(90deg) translate(3px,5px);transform-origin:0 0;transition:transform 1s}.on .c{left:200px;top:60px;width:80px}</style><div class="p"><div class="c"></div></div>`);
+  const [parent, child] = [root.querySelector<HTMLElement>(".p")!, root.querySelector<HTMLElement>(".c")!];
+  const before = [boxOf(parent), boxOf(child)];
+  const { scheduler } = manual();
+  const done = iui.iuiFlip([child, parent], () => parent.classList.add("on"), { duration: 100, ease: "linear", scheduler });
+  await Promise.resolve().then(() => {}).then(() => {});
+  sameBox(boxOf(parent), before[0]!, "parent at the start");
+  sameBox(boxOf(child), before[1]!, "child at the start");
+  scheduler.step(50);
+  near(parent.getBoundingClientRect().width, 200, 0.5, "parent halfway");
+  scheduler.step(60);
+  await done;
+  equal([parent.style.transform, child.style.transform, child.style.transition, parent.style.borderRadius], ["", "", "", ""], "styles afterwards");
+  near(parent.getBoundingClientRect().width, 300, 0.01, "parent at the end");
+});
+
+check("a new element takes over from the old one with the same key", async () => {
+  const root = room('<div data-iui-key="a" style="position:absolute;left:0;top:0;width:50px;height:50px"></div>');
+  const { scheduler } = manual();
+  const done = iui.iuiFlip(() => root.querySelectorAll<HTMLElement>("[data-iui-key]"), () => void (root.innerHTML = '<div data-iui-key="a" style="position:absolute;left:300px;top:0;width:100px;height:50px"></div>'), { duration: 100, scheduler });
+  await Promise.resolve().then(() => {}).then(() => {});
+  sameBox(boxOf(root.firstElementChild!), { x: 0, y: 0, width: 50, height: 50 }, "start");
+  scheduler.step(200);
+  await done;
+  equal(boxOf(root.firstElementChild!).x, 300, "end");
+});
+
+check("boxes open and close by height, also when turned around", async () => {
+  const box = room('<div hidden style="padding:10px;border:0"><div style="height:80px"></div></div>').firstElementChild as HTMLElement;
+  const { scheduler } = manual();
+  const options = { duration: 100, ease: "linear" as const, scheduler };
+  void iui.iuiExpand(box, true, options);
+  near(box.offsetHeight, 0, 1, "start");
+  scheduler.step(50);
+  near(box.offsetHeight, 50, 1, "halfway");
+  const closing = iui.iuiExpand(box, false, options);
+  near(box.offsetHeight, 50, 1, "after turning around");
+  scheduler.step(200);
+  await closing;
+  equal([box.hidden, box.style.height, box.style.paddingTop, box.inert], [true, "", "10px", true], "closed");
+  const opening = iui.iuiExpand(box, true, options);
+  scheduler.step(200);
+  await opening;
+  equal([box.hidden, box.offsetHeight, box.inert], [false, 100, false], "open");
+});
+
+check("scrolling drives a timeline", async () => {
+  const root = room('<div id="s" style="height:200px;overflow:auto;position:relative"><div style="height:500px"></div><div id="t" style="height:100px"></div><div style="height:500px"></div></div>');
+  const [container, target] = [root.querySelector("#s")!, root.querySelector("#t")!];
+  const state = { x: 0 };
+  const timeline = new iui.IuiTimeline({ defaults: { ease: "linear" } }).to(state, { x: 100 }, { duration: 1000 });
+  const link = iui.iuiScrollLink({ container, target });
+  link.drive(timeline);
+  equal(state.x, 0, "before");
+  container.scrollTop = 450;
+  await until(() => state.x !== 0, "the timeline moving");
+  near(state.x, 50, 0.5, "middle");
+  container.scrollTop = 900;
+  await until(() => state.x > 99.9, "the end");
+  link.dispose();
+  container.scrollTop = 0;
+  await frames(3);
+  equal(state.x, 100, "after dispose");
+});
+
+check("visibility is reported when things come and go", async () => {
+  const root = room('<div id="s" style="height:100px;overflow:auto"><div style="height:400px"></div><div id="t" style="height:300px"></div><div style="height:400px"></div></div>');
+  const seen: string[] = [];
+  const stop = iui.iuiWhenVisible(
+    root.querySelector("#t")!,
+    () => {
+      seen.push("in");
+      return () => void seen.push("out");
+    },
+  );
+  await frames(4);
+  equal(seen, [], "before");
+  root.querySelector("#s")!.scrollTop = 450;
+  await until(() => seen.length === 1, "entering");
+  root.querySelector("#s")!.scrollTop = 0;
+  await until(() => seen.length === 2, "leaving");
+  equal(seen, ["in", "out"]);
+  stop();
+});
+
+check("split text looks and reads the same, and comes back whole", () => {
+  const root = room('<p style="width:220px;font:16px sans-serif;margin:0">Motion explains <b>what changed</b> and where it went, 你好 السلام.</p>');
+  const paragraph = root.firstElementChild as HTMLElement;
+  const [html, text, height, node] = [paragraph.innerHTML, paragraph.textContent, paragraph.offsetHeight, paragraph.firstChild];
+  for (const by of ["word", "letter"] as const) {
+    const split = iui.iuiSplitText(paragraph, by);
+    equal(paragraph.firstElementChild!.textContent, text, "spoken text");
+    equal(split.parts.map((part) => part.textContent).join(""), text!.replace(/\s/g, ""), "parts");
+    if (split.lines().length < 2) throw new Error("no lines were found");
+    near(paragraph.offsetHeight, height, 4, "height");
+    split.revert();
+    equal(paragraph.innerHTML, html, "content after revert");
+    equal(paragraph.firstChild === node, true, "same text node");
+  }
+});
+
+const pointer = (target: EventTarget, type: string, x: number, y: number) => target.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0, bubbles: true, cancelable: true }));
+check("elements follow the pointer and stay inside their frame", async () => {
+  const root = room('<div id="f" style="width:300px;height:200px;position:relative"><div id="d" style="width:50px;height:50px"></div></div>');
+  const element = root.querySelector<HTMLElement>("#d")!;
+  let clicks = 0;
+  element.addEventListener("click", () => clicks++);
+  const drag = iui.iuiDragElement(element, { bounds: root.querySelector("#f")! });
+  pointer(element, "pointerdown", 10, 10);
+  pointer(window, "pointermove", 20, 10);
+  pointer(window, "pointermove", 110, 60);
+  near(drag.offset.x, 90, 0.01, "x while held");
+  near(element.getBoundingClientRect().x, 90, 0.5, "place while held");
+  pointer(window, "pointermove", 900, 60);
+  if (drag.offset.x <= 250 || drag.offset.x > 500) throw new Error(`no give beyond the frame: ${drag.offset.x}`);
+  pointer(window, "pointerup", 900, 60);
+  element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  equal(clicks, 0, "clicks after a drag");
+  await until(() => Math.abs(drag.offset.x - 250) < 0.01, "coming back to the edge");
+  drag.dispose();
+  equal(element.style.translate, "", "translate after dispose");
+});
+
+check("react hooks spring, build scenes and survive strict mode", async () => {
+  const container = room();
+  let go: (value: number) => void = () => {};
+  let renders = 0;
+  let setups = 0;
+  function Demo() {
+    const [target, setTarget] = useState(0);
+    go = setTarget;
+    renders++;
+    const x = r.useIuiSpring(target, { duration: 100, bounce: 0 });
+    const box = r.useIuiStyle<HTMLDivElement>(x, (value) => ({ width: value, opacity: 0.5 }));
+    const { ref } = r.useIuiTimeline<HTMLElement>((timeline, root) => void timeline.to(root, { opacity: [0, 1] }, { duration: 50 }));
+    return h("section", { ref }, h("div", { ...box, id: "box" }), h(r.IuiStage, { width: 40, height: 20, label: "Demo", setup: (stage: iui.IuiStage) => { setups++; stage.add(new iui.IuiRect({ width: 40, height: 20, fill: "#f00" })); return () => { setups--; }; } }));
+  }
+  const root = createRoot(container);
+  root.render(h(StrictMode, null, h(Demo)));
+  await until(() => container.querySelector("canvas") !== null, "the scene");
+  await wait(120);
+  const box = container.querySelector<HTMLElement>("#box")!;
+  equal(box.style.width, "0px", "width at first");
+  equal(getComputedStyle(container.querySelector("section")!).opacity, "1", "opacity after the timeline");
+  equal([setups, container.querySelectorAll("canvas").length], [1, 1], "scenes");
+  go(100);
+  await frames(2);
+  const before = renders;
+  await until(() => box.style.width === "100px", "the spring arriving");
+  equal(renders, before, "renders while moving");
+  root.unmount();
+  equal([setups, container.childElementCount], [0, 0], "left over");
+});
+
+check("react keeps leaving elements until they are gone", async () => {
+  const container = room();
+  let setOpen: (open: boolean) => void = () => {};
+  let release: () => void = () => {};
+  function Demo() {
+    const [open, set] = useState(true);
+    setOpen = set;
+    const { isMounted, ref } = r.useIuiPresence<HTMLDivElement>(open, () => new Promise<void>((done) => (release = done)));
+    return isMounted ? h("div", { ref, id: "p" }) : null;
+  }
+  const root = createRoot(container);
+  root.render(h(StrictMode, null, h(Demo)));
+  const element = () => container.querySelector<HTMLElement>("#p");
+  await until(() => element() !== null, "mounting");
+  setOpen(false);
+  await until(() => element()?.dataset.iuiState === "leaving", "leaving");
+  equal(element()!.inert, true, "inert");
+  setOpen(true);
+  await until(() => element()?.dataset.iuiState === "open", "coming back");
+  release();
+  await frames(3);
+  equal(element() !== null, true, "still there after coming back");
+  setOpen(false);
+  await wait(50);
+  release();
+  await until(() => element() === null, "unmounting");
+  setOpen(true);
+  await until(() => element() !== null, "mounting again");
+  root.unmount();
+});
+
+check("server output is taken over without complaints", async () => {
+  function Demo() {
+    const x = r.useIuiSpring(1);
+    return h("main", null, h("p", { ...r.useIuiStyle<HTMLParagraphElement>(x, (value) => ({ opacity: value })) }, String(r.useIuiReducedMotion())), h(r.IuiStage, { width: 10, height: 10, setup: () => {} }));
+  }
+  const container = room();
+  container.innerHTML = renderToString(h(Demo));
+  const complaints: unknown[] = [];
+  const log = console.error;
+  console.error = (...args: unknown[]) => void complaints.push(args.map(String).join(" ").slice(0, 300));
+  const root = hydrateRoot(container, h(Demo), { onRecoverableError: (error) => void complaints.push(String(error)) });
+  await wait(80);
+  console.error = log;
+  equal(complaints, [], "complaints");
+  root.unmount();
+});
+
+check("less motion shows the end at once", async () => {
+  iuiMotionGuard.choice = "reduce";
+  try {
+    equal(document.documentElement.dataset.iuiMotion, "reduce", "mark on the page");
+    const element = room('<div style="width:50px;height:50px"></div>').firstElementChild as HTMLElement;
+    const start = performance.now();
+    await iui.iuiFlip([element], () => void (element.style.marginLeft = "200px"), { duration: 2000 });
+    if (performance.now() - start > 500) throw new Error("it still moved");
+    equal(new IuiMotionGuard().isReduced, matchMedia("(prefers-reduced-motion: reduce)").matches, "device setting");
+  } finally {
+    iuiMotionGuard.choice = "system";
+  }
+});
+
+(globalThis as { iuiStarted?: boolean }).iuiStarted = true;
+const errors: string[] = [];
+addEventListener("error", (event) => errors.push(event.message));
+addEventListener("unhandledrejection", (event) => errors.push(String(event.reason)));
+const report: { name: string; error?: string }[] = [];
+for (const { name, run } of checks) {
+  errors.length = 0;
+  try {
+    await Promise.race([run(), wait(5000).then(() => Promise.reject(new Error("did not finish within 5 seconds")))]);
+    await frame();
+    if (errors.length > 0) throw new Error(`the page reported: ${errors.join("; ")}`);
+    report.push({ name });
+  } catch (error) {
+    report.push({ name, error: String((error as Error)?.message ?? error) });
+  }
+}
+await fetch("/shots", { method: "POST", body: JSON.stringify(shots) });
+await fetch("/report", { method: "POST", body: JSON.stringify(report) });
