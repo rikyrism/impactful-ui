@@ -43,6 +43,21 @@ export interface IuiTextLayoutOptions {
   measure?: IuiTextMeasure;
 }
 
+/** Spaces at which a line may break. The others are there to prevent just that. */
+const BREAKS = /[^\S\u00a0\u2007\u202f\ufeff]/;
+
+function dropEnd(line: string): string {
+  let end = line.length;
+  while (end > 0 && BREAKS.test(line[end - 1]!)) end--;
+  return line.slice(0, end);
+}
+
+function dropStart(line: string): string {
+  let start = 0;
+  while (start < line.length && BREAKS.test(line[start]!)) start++;
+  return line.slice(start);
+}
+
 /** Breaks text into lines. Words longer than a line are split between characters. */
 export function iuiLayoutText(text: string, font: IuiFont, options: IuiTextLayoutOptions = {}): IuiTextLine[] {
   const { maxWidth = Infinity, letterSpacing = 0, measure = iuiMeasureText } = options;
@@ -52,7 +67,7 @@ export function iuiLayoutText(text: string, font: IuiFont, options: IuiTextLayou
   };
   const lines: IuiTextLine[] = [];
   const push = (line: string) => {
-    const trimmed = Number.isFinite(maxWidth) ? line.trimEnd() : line;
+    const trimmed = Number.isFinite(maxWidth) ? dropEnd(line) : line;
     lines.push({ text: trimmed, width: size(trimmed) });
   };
   for (const paragraph of text.split(/\r\n|\r|\n/)) {
@@ -61,21 +76,32 @@ export function iuiLayoutText(text: string, font: IuiFont, options: IuiTextLayou
       continue;
     }
     let line = "";
-    for (const word of paragraph.match(/\s*\S+|\s+$/g) ?? []) {
-      if (size((line + word).trimEnd()) <= maxWidth) {
+    for (const word of paragraph.match(/[^\S\u00a0\u2007\u202f\ufeff]*[\S\u00a0\u2007\u202f\ufeff]+|[^\S\u00a0\u2007\u202f\ufeff]+$/g) ?? []) {
+      if (size(dropEnd(line + word)) <= maxWidth) {
         line += word;
         continue;
       }
       if (line !== "") push(line);
-      line = word.trimStart();
-      while (size(line) > maxWidth) {
-        const letters = iuiGraphemes(line);
-        let fit = 1;
-        while (fit < letters.length && size(letters.slice(0, fit + 1).join("")) <= maxWidth) fit++;
-        if (fit >= letters.length) break;
-        push(letters.slice(0, fit).join(""));
-        line = letters.slice(fit).join("");
+      line = dropStart(word);
+      if (line.length < 256 && size(line) <= maxWidth) continue;
+      const letters = iuiGraphemes(line);
+      let from = 0;
+      const fits = (count: number) => size(letters.slice(from, from + count).join("")) <= maxWidth;
+      for (;;) {
+        // Doubling first and halving afterwards never measures much more than one line.
+        let [low, high] = [1, 2];
+        while (high <= letters.length - from && fits(high)) [low, high] = [high, high * 2];
+        high = Math.min(high, letters.length - from + 1);
+        while (high - low > 1) {
+          const middle = (low + high) >> 1;
+          if (fits(middle)) low = middle;
+          else high = middle;
+        }
+        if (from + low >= letters.length) break;
+        push(letters.slice(from, from + low).join(""));
+        from += low;
       }
+      line = letters.slice(from).join("");
     }
     push(line);
   }
@@ -144,7 +170,7 @@ export class IuiText extends IuiNode {
 
   localBounds(): IuiBox | null {
     if (String(this.text) === "") return null;
-    const width = Math.max(...this.lines.map((line) => line.width));
+    const width = this.lines.reduce((widest, line) => Math.max(widest, line.width), 0);
     const x = this.align === "left" ? 0 : this.align === "center" ? -width / 2 : -width;
     const height = (this.lines.length - 1) * this.size * this.lineHeight + this.size;
     return { x, y: this.#firstBaseline - ASCENT * this.size, width, height };

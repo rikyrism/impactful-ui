@@ -1,7 +1,7 @@
 import { iuiHasDom } from "../core/env.ts";
 import { IuiError } from "../core/errors.ts";
 import { iuiClamp } from "../core/math.ts";
-import type { IuiPoint } from "../core/matrix.ts";
+import { type IuiPoint, iuiMatrixApply, iuiMatrixInvert } from "../core/matrix.ts";
 import { type IuiScheduler, iuiDefaultScheduler } from "../core/scheduler.ts";
 import { iuiOwn } from "../core/scope.ts";
 import { IuiCanvasSurface, type IuiContext2D } from "./canvas.ts";
@@ -150,6 +150,13 @@ export class IuiStage extends IuiGroup {
     const mounted = this.#mounted;
     this.#mounted = null;
     mounted?.unmount();
+  }
+
+  /** Topmost interactive node at a point of the picture, whatever transform the stage itself has. */
+  override pick(point: IuiPoint): IuiNode | null {
+    if (!this.visible || this.opacity <= 0) return null;
+    const back = iuiMatrixInvert(this.matrix);
+    return back && super.pick(iuiMatrixApply(back, point));
   }
 
   protected override onDescendantChange(_node: IuiNode): void {
