@@ -163,7 +163,7 @@ export class IuiEllipse extends IuiShape {
 }
 iuiDefineProps(IuiEllipse, "shape", { radiusX: 0, radiusY: 0 });
 
-/** Open arc, pie slice or ring segment. Angles in degrees, 0 pointing right. */
+/** Open arc, pie slice when `closed`, or ring segment when it has an `innerRadius`. Angles in degrees, 0 pointing right. */
 export class IuiArc extends IuiShape {
   declare radius: number;
   declare innerRadius: number;
@@ -181,7 +181,7 @@ export class IuiArc extends IuiShape {
   protected build(): IuiPath {
     const { radius, innerRadius, from, to, closed } = this;
     if (radius <= 0 || from === to) return new IuiPath();
-    return iuiArcPath(0, 0, radius, from, to, { closed, innerRadius: Math.min(Math.max(0, innerRadius), radius) });
+    return iuiArcPath(0, 0, radius, from, to, { closed: closed || innerRadius > 0, innerRadius: Math.min(Math.max(0, innerRadius), radius) });
   }
 }
 iuiDefineProps(IuiArc, "shape", { radius: 0, innerRadius: 0, from: 0, to: 360, closed: false });
