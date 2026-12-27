@@ -11,7 +11,8 @@ import {
   iuiStarPath,
 } from "../vector/shapes.ts";
 import { iuiTrimPath } from "../vector/stroke.ts";
-import { IuiNode, type IuiNodeOptions, iuiDefineProps } from "./node.ts";
+import { type IuiImpact, iuiDefineProps } from "../core/props.ts";
+import { IuiNode, type IuiNodeOptions } from "./node.ts";
 import type { IuiFillRule, IuiImageSource, IuiPaint, IuiStroke, IuiSurface } from "./surface.ts";
 
 export interface IuiShapeOptions extends IuiNodeOptions {
@@ -56,7 +57,7 @@ export abstract class IuiShape extends IuiNode {
     return (this.#outline ??= this.build());
   }
 
-  override changed(impact: "place" | "shape" | "paint" = "shape"): void {
+  override changed(impact: IuiImpact = "shape"): void {
     if (impact === "shape") this.#outline = null;
     super.changed(impact);
   }
@@ -102,7 +103,7 @@ export abstract class IuiShape extends IuiNode {
   }
 }
 
-iuiDefineProps(IuiShape as unknown as { prototype: IuiShape }, "paint", {
+iuiDefineProps(IuiShape, "paint", {
   fill: null,
   fillRule: "nonzero",
   stroke: null,

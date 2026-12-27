@@ -1,6 +1,7 @@
 import type { IuiBox, IuiPoint } from "../core/matrix.ts";
 import { type IuiContext2D, iuiCreateContext } from "./canvas.ts";
-import { IuiNode, type IuiNodeOptions, iuiDefineProps } from "./node.ts";
+import { type IuiImpact, iuiDefineProps } from "../core/props.ts";
+import { IuiNode, type IuiNodeOptions } from "./node.ts";
 import { type IuiFont, type IuiPaint, type IuiSurface, iuiCssFont } from "./surface.ts";
 
 export type IuiTextMeasure = (text: string, font: IuiFont) => number;
@@ -136,7 +137,7 @@ export class IuiText extends IuiNode {
   }
 
   /** Call after a web font finished loading. */
-  override changed(impact: "place" | "shape" | "paint" = "shape"): void {
+  override changed(impact: IuiImpact = "shape"): void {
     if (impact === "shape") this.#lines = null;
     super.changed(impact);
   }

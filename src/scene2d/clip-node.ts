@@ -2,7 +2,8 @@ import type { IuiBox, IuiPoint } from "../core/matrix.ts";
 import { IuiError } from "../core/errors.ts";
 import { IuiTimeline, type IuiTimelineOptions } from "../timeline/timeline.ts";
 import type { IuiVectorClip } from "../vector/clip.ts";
-import { IuiNode, type IuiNodeOptions, iuiDefineProps } from "./node.ts";
+import { iuiDefineProps } from "../core/props.ts";
+import { IuiNode, type IuiNodeOptions } from "./node.ts";
 import type { IuiSurface } from "./surface.ts";
 
 export interface IuiClipPlayOptions extends Pick<IuiTimelineOptions, "repeat" | "gap" | "alternate" | "delay" | "scheduler"> {

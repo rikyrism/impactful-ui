@@ -11,43 +11,10 @@ import {
   iuiMatrixInvert,
   iuiMatrixMultiply,
 } from "../core/matrix.ts";
+import { type IuiImpact, IUI_VALUES, iuiAssignProps, iuiDefineProps } from "../core/props.ts";
 import type { IuiPath } from "../vector/path.ts";
 import type { IuiPointerEvents } from "./pointer.ts";
 import { type IuiBlend, type IuiSurface, iuiWithGroup } from "./surface.ts";
-
-const VALUES = Symbol("iui.values");
-
-type Impact = "place" | "shape" | "paint";
-
-/**
- * Gives a class properties that ask for a redraw when they change. Numbers must stay
- * finite, because one broken value would silently spoil every node below it.
- */
-export function iuiDefineProps<T extends IuiNode>(
-  type: { prototype: T },
-  impact: Impact,
-  defaults: { [K in keyof T]?: T[K] },
-): void {
-  for (const [key, fallback] of Object.entries(defaults)) {
-    Object.defineProperty(type.prototype, key, {
-      configurable: true,
-      enumerable: true,
-      get(this: IuiNode) {
-        const values = this[VALUES];
-        return key in values ? values[key] : fallback;
-      },
-      set(this: IuiNode, value: unknown) {
-        if (typeof fallback === "number" && !(typeof value === "number" && Number.isFinite(value))) {
-          throw new IuiError("invalid-argument", `"${key}" must be a finite number, received ${String(value)}`);
-        }
-        const values = this[VALUES];
-        if (Object.is(key in values ? values[key] : fallback, value)) return;
-        values[key] = value;
-        this.changed(impact);
-      },
-    });
-  }
-}
 
 export interface IuiNodeOptions {
   name?: string;
@@ -94,7 +61,7 @@ export abstract class IuiNode {
   declare cursor: string;
 
   name = "";
-  [VALUES]: Record<string, unknown> = {};
+  readonly [IUI_VALUES]: Record<string, unknown> = {};
   #parent: IuiGroup | null = null;
   #matrix: IuiMatrix | null = null;
   #events: IuiEmitter<IuiPointerEvents> | null = null;
@@ -103,11 +70,7 @@ export abstract class IuiNode {
   assign(options: Record<string, unknown> | IuiNodeOptions): this {
     const { scale, ...rest } = options as Record<string, unknown>;
     if (scale !== undefined) this.scale = scale as number;
-    for (const [key, value] of Object.entries(rest)) {
-      if (value === undefined) continue;
-      if (!(key in this)) throw new IuiError("invalid-argument", `"${key}" is not a property of this node`);
-      (this as Record<string, unknown>)[key] = value;
-    }
+    iuiAssignProps(this, rest);
     return this;
   }
 
@@ -184,7 +147,7 @@ export abstract class IuiNode {
   }
 
   /** Marks the node as changed. Properties do this on their own; call it after changing data in place. */
-  changed(impact: Impact = "shape"): void {
+  changed(impact: IuiImpact = "shape"): void {
     if (impact === "place") this.#matrix = null;
     for (let node: IuiNode | null = this; node; node = node.#parent) node.onDescendantChange(this);
   }
@@ -220,7 +183,7 @@ export abstract class IuiNode {
   }
 }
 
-iuiDefineProps(IuiNode as unknown as { prototype: IuiNode }, "place", {
+iuiDefineProps(IuiNode, "place", {
   x: 0,
   y: 0,
   rotation: 0,
@@ -230,7 +193,7 @@ iuiDefineProps(IuiNode as unknown as { prototype: IuiNode }, "place", {
   originX: 0,
   originY: 0,
 });
-iuiDefineProps(IuiNode as unknown as { prototype: IuiNode }, "paint", {
+iuiDefineProps(IuiNode, "paint", {
   opacity: 1,
   visible: true,
   blend: "normal",
