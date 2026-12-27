@@ -8,7 +8,8 @@ import { iuiResolveEase } from "../timeline/easing.ts";
 
 /** Words, numbers, runs of spaces, and every other sign on its own. */
 export function iuiSplitTokens(text: string): string[] {
-  return text.match(/\n|[^\S\n]+|\d+(?:[.,]\d+)*|[\p{L}\p{M}_]+|[^\s]/gu) ?? [];
+  // Invisible joiners belong to the word, and a flag or an emoji with its additions is one sign.
+  return text.match(/\n|[^\S\n]+|\d+(?:[.,]\d+)*|[\p{L}\p{M}_\u200c\u200d]+|\p{RI}\p{RI}|\p{ExtPict}[\p{EMod}\ufe0f\u20e3]*(?:\u200d\p{ExtPict}[\p{EMod}\ufe0f]*)*|[^\s]/gu) ?? [];
 }
 
 export interface IuiTokenLink {
@@ -17,6 +18,41 @@ export interface IuiTokenLink {
   before: number | null;
   /** Place in the new list, or `null` when gone. */
   after: number | null;
+}
+
+const LARGEST_TABLE = 4_000_000;
+
+/** Longest common run, as pairs of places. */
+function longestRun(a: readonly string[], b: readonly string[]): [number, number][] {
+  const table = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      table[i]![j] = a[i] === b[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!);
+    }
+  }
+  const pairs: [number, number][] = [];
+  for (let i = 0, j = 0; i < a.length && j < b.length; ) {
+    if (a[i] === b[j]) pairs.push([i++, j++]);
+    else if (table[i + 1]![j]! >= table[i]![j + 1]!) i++;
+    else j++;
+  }
+  return pairs;
+}
+
+/** For very long texts: takes the next equal token nearby, which is close to the best and needs no table. */
+function nearestRun(a: readonly string[], b: readonly string[]): [number, number][] {
+  const pairs: [number, number][] = [];
+  let from = 0;
+  for (let i = 0; i < a.length; i++) {
+    const until = Math.min(b.length, from + 64);
+    for (let j = from; j < until; j++) {
+      if (a[i] !== b[j]) continue;
+      pairs.push([i, j]);
+      from = j + 1;
+      break;
+    }
+  }
+  return pairs;
 }
 
 /**
@@ -30,26 +66,23 @@ export function iuiMatchTokens(before: readonly string[], after: readonly string
   let end = 0;
   while (end < before.length - start && end < after.length - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
   const [a, b] = [before.slice(start, before.length - end), after.slice(start, after.length - end)];
-  const table = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
-      table[i]![j] = a[i] === b[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!);
-    }
-  }
   const partner = new Map<number, number>();
   for (let i = 0; i < start; i++) partner.set(i, i);
   for (let i = 1; i <= end; i++) partner.set(before.length - i, after.length - i);
-  for (let i = 0, j = 0; i < a.length && j < b.length; ) {
-    if (a[i] === b[j]) partner.set(start + i++, start + j++);
-    else if (table[i + 1]![j]! >= table[i]![j + 1]!) i++;
-    else j++;
-  }
+  for (const [i, j] of a.length * b.length <= LARGEST_TABLE ? longestRun(a, b) : nearestRun(a, b)) partner.set(start + i, start + j);
   const taken = new Set(partner.values());
   if (moves) {
+    const free = new Map<string, number[]>();
+    after.forEach((text, j) => {
+      if (taken.has(j)) return;
+      const places = free.get(text);
+      if (places) places.push(j);
+      else free.set(text, [j]);
+    });
     before.forEach((text, i) => {
       if (partner.has(i) || text.trim() === "") return;
-      const j = after.findIndex((other, k) => other === text && !taken.has(k));
-      if (j < 0) return;
+      const j = free.get(text)?.shift();
+      if (j === undefined) return;
       partner.set(i, j);
       taken.add(j);
     });
@@ -176,7 +209,7 @@ export class IuiStepText extends IuiNode {
     const font = this.#font;
     const lines = this.steps[index]!.split("\n");
     const sizes = lines.map((line) => this.measure(line, font));
-    const layout: Layout = { tokens: [], spots: [], widths: [], width: Math.max(...sizes), height: ((lines.length - 1) * this.lineHeight + 1) * this.size };
+    const layout: Layout = { tokens: [], spots: [], widths: [], width: sizes.reduce((widest, size) => Math.max(widest, size), 0), height: ((lines.length - 1) * this.lineHeight + 1) * this.size };
     lines.forEach((line, row) => {
       const start = this.align === "left" ? 0 : this.align === "center" ? -sizes[row]! / 2 : -sizes[row]!;
       let before = "";

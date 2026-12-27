@@ -44,38 +44,56 @@ export function iuiTreeLayout(data: IuiGraphData, root: string, options: IuiLaye
   const { gap = 60, layerGap = 80, direction = "down" } = options;
   const children = new Map<string, string[]>();
   for (const [from, to] of data.edges) children.set(from, [...(children.get(from) ?? []), to]);
-  const seen = new Set<string>();
-  interface Subtree {
-    /** Offset of every node from the root of this subtree. */
-    spots: Map<string, { x: number; depth: number }>;
-    /** Leftmost and rightmost offset per depth. */
-    edges: [number, number][];
-  }
-  const build = (name: string): Subtree => {
-    if (seen.has(name)) throw new IuiError("cycle", `"${name}" is reached twice, so this is not a tree`);
-    seen.add(name);
-    const parts = (children.get(name) ?? []).map(build);
-    const offsets: number[] = [];
-    let outline: [number, number][] = [];
-    for (const part of parts) {
-      let shift = 0;
-      if (offsets.length > 0) shift = Math.max(...part.edges.map(([left], depth) => (outline[depth]?.[1] ?? -Infinity) + gap - left));
-      offsets.push(shift);
-      const merged = Array.from({ length: Math.max(outline.length, part.edges.length) }, (_, depth): [number, number] => {
-        const [old, own] = [outline[depth], part.edges[depth]];
-        return [old?.[0] ?? own![0] + shift, own ? own[1] + shift : old![1]];
-      });
-      outline = merged;
-    }
-    const middle = offsets.length > 0 ? (offsets[0]! + offsets[offsets.length - 1]!) / 2 : 0;
-    const spots = new Map([[name, { x: 0, depth: 0 }]]);
-    parts.forEach((part, i) => {
-      for (const [key, spot] of part.spots) spots.set(key, { x: spot.x + offsets[i]! - middle, depth: spot.depth + 1 });
-    });
-    return { spots, edges: [[0, 0], ...outline.map(([left, right]): [number, number] => [left - middle, right - middle])] };
-  };
   if (!data.nodes.includes(root)) throw new IuiError("invalid-argument", `the root "${root}" is not among the nodes`);
-  const { spots } = build(root);
+  // Listed from the root on without recursion, so that a long chain does not run out of stack.
+  const depths = new Map([[root, 0]]);
+  for (const name of depths.keys()) {
+    for (const child of children.get(name) ?? []) {
+      if (depths.has(child)) throw new IuiError("cycle", `"${child}" is reached twice, so this is not a tree`);
+      depths.set(child, depths.get(name)! + 1);
+    }
+  }
+  /** Leftmost and rightmost place per layer, the deepest one first, all moved by `shift`. */
+  interface Outline {
+    shift: number;
+    rows: [number, number][];
+  }
+  const outlines = new Map<string, Outline>();
+  /** Distance of every node from its parent. */
+  const offsets = new Map([[root, 0]]);
+  for (const name of [...depths.keys()].reverse()) {
+    const own = children.get(name) ?? [];
+    let whole: Outline = { shift: 0, rows: [] };
+    for (const [i, child] of own.entries()) {
+      const part = outlines.get(child)!;
+      outlines.delete(child);
+      if (i === 0) {
+        whole = part;
+        offsets.set(child, 0);
+        continue;
+      }
+      let shift = -Infinity;
+      const shared = Math.min(whole.rows.length, part.rows.length);
+      for (let k = 1; k <= shared; k++) shift = Math.max(shift, whole.rows.at(-k)![1] + whole.shift + gap - part.rows.at(-k)![0] - part.shift);
+      offsets.set(child, shift);
+      const [longer, shorter] = whole.rows.length >= part.rows.length ? [whole, part] : [part, whole];
+      const [into, from] = [longer.shift + (longer === part ? shift : 0), shorter.shift + (shorter === part ? shift : 0)];
+      for (let k = 1; k <= shared; k++) {
+        const [a, b] = [longer.rows.at(-k)!, shorter.rows.at(-k)!];
+        longer.rows[longer.rows.length - k] = [Math.min(a[0], b[0] + from - into), Math.max(a[1], b[1] + from - into)];
+      }
+      whole = { shift: into, rows: longer.rows };
+    }
+    const middle = own.length > 0 ? offsets.get(own[own.length - 1]!)! / 2 : 0;
+    for (const child of own) offsets.set(child, offsets.get(child)! - middle);
+    whole.shift -= middle;
+    whole.rows.push([-whole.shift, -whole.shift]);
+    outlines.set(name, whole);
+  }
+  const spots = new Map([[root, { x: 0, depth: 0 }]]);
+  for (const name of depths.keys()) {
+    for (const child of children.get(name) ?? []) spots.set(child, { x: spots.get(name)!.x + offsets.get(child)!, depth: depths.get(child)! });
+  }
   return turned(new Map([...spots].map(([name, { x, depth }]) => [name, { x, y: depth * layerGap }])), direction);
 }
 

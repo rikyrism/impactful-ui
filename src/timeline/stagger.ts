@@ -49,7 +49,7 @@ export function iuiStagger(step: number, options: IuiStaggerOptions = {}): IuiSt
       return Math.hypot(dx, dy);
     });
     if (from !== "edges") return distances;
-    const far = Math.max(...distances);
+    const far = distances.reduce((most, distance) => Math.max(most, distance), 0);
     return distances.map((distance) => far - distance);
   };
 

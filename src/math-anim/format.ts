@@ -37,6 +37,7 @@ export function iuiFormatPower(value: number, base = 10): string {
 
 /** Writes an angle in radians as a fraction of π, such as 3π/4. */
 export function iuiFormatPi(value: number): string {
+  if (!Number.isFinite(value)) return iuiFormatNumber(value);
   const share = value / Math.PI;
   for (let below = 1; below <= 24; below++) {
     const above = Math.round(share * below);

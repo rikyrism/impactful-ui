@@ -29,6 +29,7 @@ const FUNCTIONS: Record<string, (...values: number[]) => number> = {
 const CONSTANTS: Record<string, number> = { pi: Math.PI, tau: Math.PI * 2, e: Math.E };
 const LEVELS: Record<string, number> = { "+": 1, "-": 1, "*": 2, "/": 2 };
 const MAX_DEPTH = 200;
+const MAX_TOKENS = 2000;
 
 type Part = (values: Readonly<Record<string, number>>) => number;
 
@@ -41,6 +42,8 @@ export function iuiParseExpression(text: string, variables: readonly string[] = 
     if (match[4]) throw new IuiError("parse-failed", `"${match[4]}" cannot be used in an expression`);
     return { number: match[1], word: match[2], sign: match[3] === "**" ? "^" : match[3] };
   });
+  // Every sign adds a call when the function runs, so length has to be limited as well as depth.
+  if (tokens.length > MAX_TOKENS) throw new IuiError("parse-failed", `the expression has more than ${MAX_TOKENS} parts`);
   let at = 0;
   let depth = 0;
   const peek = () => tokens[at];
@@ -111,6 +114,8 @@ export function iuiParseExpression(text: string, variables: readonly string[] = 
     const inputs = [sum()];
     while (take(",")) inputs.push(sum());
     expect(")");
+    const takes = run === Math.min || run === Math.max ? inputs.length : run.length;
+    if (inputs.length !== takes) throw new IuiError("parse-failed", `${name}() takes ${takes} ${takes === 1 ? "value" : "values"}, not ${inputs.length}`);
     return (v) => run(...inputs.map((input) => input(v)));
   };
   const result = sum();

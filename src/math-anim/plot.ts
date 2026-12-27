@@ -143,8 +143,8 @@ export function iuiPlotImplicit(plane: IuiPlane, f: (x: number, y: number) => nu
   const sample = (x: number, y: number) => f(plane.x.toDomain(x), plane.y.toDomain(y));
   const grid = Array.from({ length: rows + 1 }, (_, j) => Array.from({ length: columns + 1 }, (_, i) => sample(px(i), py(j))));
   /** Crossing on the edge between two corners, refined by bisection. */
-  const crossings = new Map<string, IuiPoint>();
-  const crossing = (i0: number, j0: number, i1: number, j1: number): string => {
+  const crossings = new Map<string, IuiPoint | null>();
+  const crossing = (i0: number, j0: number, i1: number, j1: number): string | null => {
     const key = `${i0},${j0},${i1},${j1}`;
     if (!crossings.has(key)) {
       let [low, high] = [0, 1];
@@ -156,12 +156,16 @@ export function iuiPlotImplicit(plane: IuiPlane, f: (x: number, y: number) => nu
         if (sample(x, y) >= 0 === from >= 0) low = middle;
         else high = middle;
       }
-      crossings.set(key, point((low + high) / 2));
+      const found = point((low + high) / 2);
+      // At a pole or a jump the sign changes as well, but the value does not come near zero.
+      const isZero = Math.abs(sample(found.x, found.y)) <= 0.5 * Math.max(Math.abs(from), Math.abs(grid[j1]![i1]!));
+      crossings.set(key, isZero ? found : null);
     }
-    return key;
+    return crossings.get(key) ? key : null;
   };
   const links = new Map<string, string[]>();
-  const connect = (a: string, b: string) => {
+  const connect = (a: string | null, b: string | null) => {
+    if (a === null || b === null) return;
     links.set(a, [...(links.get(a) ?? []), b]);
     links.set(b, [...(links.get(b) ?? []), a]);
   };
@@ -181,7 +185,7 @@ export function iuiPlotImplicit(plane: IuiPlane, f: (x: number, y: number) => nu
       if (hit.length === 4) {
         // Two branches pass through this cell. The middle tells which corners belong together.
         const same = sample((px(i) + px(i + 1)) / 2, (py(j) + py(j + 1)) / 2) >= 0 === above[0];
-        const [a, b, c, d] = edges.map((edge) => edge()) as [string, string, string, string];
+        const [a, b, c, d] = edges.map((edge) => edge()) as [string | null, string | null, string | null, string | null];
         if (same) {
           connect(a, b);
           connect(c, d);
@@ -220,19 +224,42 @@ export function iuiPlotArea(
   to: number,
   base: number | ((x: number) => number) = 0,
 ): IuiPath {
-  const lower = typeof base === "number" ? () => base : base;
-  const outlines = [f, lower].map((g) => iuiPlotFunction(plane, g, { from, to }));
-  const [upper, under] = outlines as [IuiPath, IuiPath];
-  const [first, last] = [plane.x.toRange(from)!, plane.x.toRange(to)!];
-  const edge = plane.y.toRange(typeof base === "number" ? base : 0) ?? Math.max(...plane.y.range);
+  const [top, bottom] = [Math.min(...plane.y.range), Math.max(...plane.y.range)];
+  const margin = bottom - top;
+  // Values far outside are drawn at a fixed distance instead of being cut off, so the area keeps its shape.
+  const place = (value: number) => {
+    const y = plane.y.toRange(value);
+    return y === null ? null : Math.min(bottom + margin, Math.max(top - margin, y));
+  };
+  const under = (x: number) => (typeof base === "number" ? (place(base) ?? bottom) : place(base(x)));
+  const [first, last] = [plane.x.toRange(from), plane.x.toRange(to)];
+  if (first === null || last === null) throw new IuiError("invalid-argument", "the limits have no place on the x axis");
+  if (first === last) return new IuiPath();
+  const trace = (g: (x: number) => number | null, start: number, end: number) =>
+    iuiTraceCurve(
+      (x) => {
+        const y = g(plane.x.toDomain(x));
+        return y === null ? null : { x, y };
+      },
+      start,
+      end,
+    ).subpaths.flatMap(({ curves }) => (curves.length > 0 ? [curves] : []));
   return new IuiPath(
-    upper.subpaths.map(({ curves }) => {
-      const [start, end] = [curves[0]!.p0, curves[curves.length - 1]!.p3];
-      const back = under.subpaths.length === 1 && upper.subpaths.length === 1 ? under.reverse().curves : [];
-      const [near, far] = back.length > 0 ? [back[0]!.p0, back[back.length - 1]!.p3] : [{ x: end.x, y: edge }, { x: start.x, y: edge }];
-      const bridge = back.length > 0 ? back : [iuiLineCurve(near, far)];
-      return { closed: true, curves: [...curves, iuiLineCurve(end, near), ...bridge, iuiLineCurve(far, start)] };
-    }).filter(() => first !== last),
+    trace((x) => (under(x) === null ? null : place(f(x))), first, last).map((upper) => {
+      const [start, end] = [upper[0]!.p0, upper[upper.length - 1]!.p3];
+      const lower =
+        typeof base === "number"
+          ? [iuiLineCurve({ x: end.x, y: under(0)! }, { x: start.x, y: under(0)! })]
+          : new IuiPath(trace(under, start.x, end.x).map((curves) => ({ curves, closed: false }))).reverse().subpaths;
+      const back = lower.flatMap((part) => ("curves" in part ? part.curves : [part])).sort((a, b) => (b.p0.x - a.p0.x) * Math.sign(last - first));
+      const curves = [...upper];
+      for (const curve of [...back, iuiLineCurve(start, start)]) {
+        const tip = curves[curves.length - 1]!.p3;
+        if (Math.hypot(tip.x - curve.p0.x, tip.y - curve.p0.y) > 1e-9) curves.push(iuiLineCurve(tip, curve.p0));
+        if (curve.p0 !== curve.p3) curves.push(curve);
+      }
+      return { closed: true, curves };
+    }),
   );
 }
 
@@ -264,21 +291,36 @@ export function iuiAreaBars(
 
 export function iuiDerivative(f: (x: number) => number): (x: number) => number {
   return (x) => {
-    const h = 1e-3 * Math.max(1, Math.abs(x));
     // Four points around cancel the error of the simple difference.
-    return (8 * (f(x + h) - f(x - h)) - (f(x + 2 * h) - f(x - 2 * h))) / (12 * h);
+    const slope = (h: number) => (8 * (f(x + h) - f(x - h)) - (f(x + 2 * h) - f(x - 2 * h))) / (12 * h);
+    const h = 1e-3 * Math.max(1, Math.abs(x));
+    const wide = slope(h);
+    if (Number.isFinite(wide) || !Number.isFinite(f(x))) return wide;
+    // Next to the edge of where the function exists, the points have to move closer.
+    for (let near = h / 10; near > h * 1e-6; near /= 10) if (Number.isFinite(slope(near))) return slope(near / 10);
+    return wide;
   };
 }
 
-/** Definite integral, with more points where the function is less smooth. */
+/**
+ * Definite integral, with more points where the function is less smooth. NaN when there is
+ * no finite area, because the function is undefined somewhere or grows without end.
+ */
 export function iuiIntegrate(f: (x: number) => number, from: number, to: number, tolerance = 1e-9): number {
   const area = (a: number, fa: number, fm: number, fb: number, b: number) => ((b - a) / 6) * (fa + 4 * fm + fb);
+  let [calls, lost] = [0, 0];
   const visit = (a: number, fa: number, m: number, fm: number, b: number, fb: number, whole: number, allowed: number, depth: number): number => {
     const [l, r] = [(a + m) / 2, (m + b) / 2];
     const [fl, fr] = [f(l), f(r)];
     const [left, right] = [area(a, fa, fl, fm, m), area(m, fm, fr, fb, b)];
     const miss = left + right - whole;
-    if (depth <= 0 || Math.abs(miss) <= 15 * allowed) return left + right + miss / 15;
+    if (!Number.isFinite(miss)) return Number.NaN;
+    // No sum can be more exact than the numbers it is made of.
+    if (Math.abs(miss) <= 15 * Math.max(allowed, 1e-15 * (Math.abs(left) + Math.abs(right)))) return left + right + miss / 15;
+    if (depth <= 0 || ++calls > 200_000) {
+      lost += Math.abs(miss);
+      return left + right + miss / 15;
+    }
     return visit(a, fa, l, fl, m, fm, left, allowed / 2, depth - 1) + visit(m, fm, r, fr, b, fb, right, allowed / 2, depth - 1);
   };
   let sum = 0;
@@ -290,7 +332,7 @@ export function iuiIntegrate(f: (x: number) => number, from: number, to: number,
     const [fa, fm, fb] = [f(a), f(m), f(b)];
     sum += visit(a, fa, m, fm, b, fb, area(a, fa, fm, fb, b), tolerance / pieces, 30);
   }
-  return sum;
+  return lost > 1e-4 * Math.max(1, Math.abs(sum)) ? Number.NaN : sum;
 }
 
 /** Straight line that touches a graph, with a fixed length on screen. */
