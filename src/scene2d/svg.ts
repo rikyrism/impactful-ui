@@ -1,0 +1,250 @@
+import { iuiFormatColor, iuiTryParseColor } from "../core/color.ts";
+import { IuiError } from "../core/errors.ts";
+import { iuiRound } from "../core/math.ts";
+import type { IuiBox, IuiMatrix } from "../core/matrix.ts";
+import type { IuiPath } from "../vector/path.ts";
+import {
+  type IuiFillRule,
+  type IuiGroupState,
+  type IuiImageSource,
+  type IuiPaint,
+  type IuiStroke,
+  type IuiSurface,
+  type IuiTextRun,
+  iuiCleanStops,
+} from "./surface.ts";
+
+type Attributes = Record<string, string | number | undefined>;
+
+/** Plain description of an SVG element, good for text output and for updating a live page. */
+export interface IuiSvgNode {
+  tag: string;
+  attributes: Record<string, string>;
+  children: (IuiSvgNode | string)[];
+}
+
+const node = (tag: string, attributes: Attributes = {}, children: IuiSvgNode["children"] = []): IuiSvgNode => {
+  const clean: Record<string, string> = {};
+  for (const [name, value] of Object.entries(attributes)) {
+    if (value !== undefined) clean[name] = typeof value === "number" ? String(iuiRound(value, 4)) : value;
+  }
+  return { tag, attributes: clean, children };
+};
+
+const matrixText = (matrix: IuiMatrix) => `matrix(${matrix.map((value) => iuiRound(value, 6)).join(" ")})`;
+
+export class IuiSvgSurface implements IuiSurface {
+  #prefix: string;
+  #defs = new Map<string, IuiSvgNode>();
+  #root: IuiSvgNode = node("g");
+  #stack: { parent: IuiSvgNode; group: IuiSvgNode }[] = [];
+  #current = this.#root;
+
+  /** `prefix` keeps ids apart when a page holds several drawings. */
+  constructor(prefix = "iui") {
+    this.#prefix = prefix;
+  }
+
+  push(state: IuiGroupState): void {
+    const { matrix, opacity = 1, blend = "normal", clip, mask } = state;
+    const attributes: Attributes = {};
+    if (opacity < 1) attributes.opacity = Math.max(0, opacity);
+    if (blend !== "normal") attributes.style = `mix-blend-mode:${blend === "add" ? "plus-lighter" : blend}`;
+    const outer = node("g", attributes);
+    const inner = matrix ? node("g", { transform: matrixText(matrix) }) : outer;
+    if (clip) {
+      const shape = node("path", { d: clip.path.toString() || "M0 0", "clip-rule": clip.rule });
+      inner.attributes["clip-path"] = this.#define(node("clipPath", {}, [shape]));
+    }
+    if (mask) {
+      const cover = new IuiSvgSurface(`${this.#prefix}-m${this.#defs.size}`);
+      mask.draw(cover);
+      const inverse = mask.mode.startsWith("inverse");
+      const content = cover.#root.children;
+      const luma = mask.mode.endsWith("luma");
+      for (const [key, value] of cover.#defs) this.#defs.set(`${cover.#prefix}/${key}`, value);
+      const flood = { x: "-10000", y: "-10000", width: "30000", height: "30000" };
+      const flipped = luma
+        ? node("g", { style: "filter:invert(1)" }, content)
+        : node("g", { style: "filter:brightness(0)" }, content);
+      const children = inverse ? [node("rect", { ...flood, fill: "#fff" }), flipped] : content;
+      inner.attributes.mask = this.#define(
+        node(
+          "mask",
+          { maskUnits: "userSpaceOnUse", ...flood, style: `mask-type:${luma || inverse ? "luminance" : "alpha"}` },
+          children,
+        ),
+      );
+    }
+    if (inner !== outer) outer.children.push(inner);
+    this.#current.children.push(outer);
+    this.#stack.push({ parent: this.#current, group: inner });
+    this.#current = inner;
+  }
+
+  pop(): void {
+    const frame = this.#stack.pop();
+    if (!frame) throw new IuiError("invalid-state", "pop() without a matching push()");
+    this.#current = frame.parent;
+  }
+
+  fill(path: IuiPath, paint: IuiPaint, rule: IuiFillRule = "nonzero"): void {
+    if (path.isEmpty) return;
+    const attributes: Attributes = { d: path.toString(), ...this.#paint("fill", paint) };
+    if (rule === "evenodd") attributes["fill-rule"] = rule;
+    this.#current.children.push(node("path", attributes));
+  }
+
+  stroke(path: IuiPath, stroke: IuiStroke): void {
+    if (path.isEmpty || !(stroke.width > 0)) return;
+    const dash = (stroke.dash ?? []).map((length) => Math.max(0, length));
+    const attributes: Attributes = {
+      d: path.toString(),
+      fill: "none",
+      ...this.#paint("stroke", stroke.paint),
+      "stroke-width": stroke.width,
+    };
+    if (stroke.cap && stroke.cap !== "butt") attributes["stroke-linecap"] = stroke.cap;
+    if (stroke.join && stroke.join !== "miter") attributes["stroke-linejoin"] = stroke.join;
+    if (stroke.miterLimit !== undefined) attributes["stroke-miterlimit"] = stroke.miterLimit;
+    if (dash.some((length) => length > 0)) {
+      attributes["stroke-dasharray"] = dash.map((length) => iuiRound(length, 4)).join(" ");
+      if (stroke.dashOffset) attributes["stroke-dashoffset"] = stroke.dashOffset;
+    }
+    this.#current.children.push(node("path", attributes));
+  }
+
+  text(run: IuiTextRun): void {
+    if (run.text === "") return;
+    const attributes: Attributes = {
+      x: run.x,
+      y: run.y,
+      "font-family": run.font.family,
+      "font-size": run.font.size,
+      ...this.#paint("fill", run.paint),
+      style: "white-space:pre",
+    };
+    if (run.font.weight !== undefined && run.font.weight !== 400) attributes["font-weight"] = run.font.weight;
+    if (run.font.italic) attributes["font-style"] = "italic";
+    if (run.letterSpacing) attributes["letter-spacing"] = run.letterSpacing;
+    this.#current.children.push(node("text", attributes, [run.text]));
+  }
+
+  image(source: IuiImageSource, box: IuiBox): void {
+    const href =
+      typeof source === "string" ? source : "currentSrc" in source ? source.currentSrc || (source as HTMLImageElement).src : "";
+    if (!href || !isSafeImage(href)) return;
+    this.#current.children.push(
+      node("image", { href, x: box.x, y: box.y, width: box.width, height: box.height, preserveAspectRatio: "none" }),
+    );
+  }
+
+  /** The finished drawing. */
+  toNode(width: number, height: number, options: { title?: string; background?: string } = {}): IuiSvgNode {
+    const children: IuiSvgNode[] = [];
+    if (options.title) children.push(node("title", {}, [options.title]));
+    if (this.#defs.size > 0) children.push(node("defs", {}, [...this.#defs.values()]));
+    if (options.background) children.push(node("rect", { width, height, ...this.#paint("fill", options.background) }));
+    children.push(...(this.#root.children as IuiSvgNode[]));
+    const attributes: Attributes = {
+      xmlns: "http://www.w3.org/2000/svg",
+      width,
+      height,
+      viewBox: `0 0 ${iuiRound(width, 4)} ${iuiRound(height, 4)}`,
+    };
+    if (options.title) attributes.role = "img";
+    return node("svg", attributes, children);
+  }
+
+  #define(definition: IuiSvgNode): string {
+    const key = iuiSvgToString(definition);
+    let known = this.#defs.get(key);
+    if (!known) {
+      known = { ...definition, attributes: { id: `${this.#prefix}-${this.#defs.size}`, ...definition.attributes } };
+      this.#defs.set(key, known);
+    }
+    return `url(#${known.attributes.id})`;
+  }
+
+  #paint(kind: "fill" | "stroke", paint: IuiPaint): Attributes {
+    if (typeof paint === "string") return colorAttributes(kind, `${kind}-opacity`, paint);
+    const stops = iuiCleanStops(paint.stops).map(({ at, color }) =>
+      node("stop", { offset: at, ...colorAttributes("stop-color", "stop-opacity", color) }),
+    );
+    const gradient =
+      paint.type === "linear"
+        ? node("linearGradient", { gradientUnits: "userSpaceOnUse", x1: paint.from.x, y1: paint.from.y, x2: paint.to.x, y2: paint.to.y }, stops)
+        : node(
+            "radialGradient",
+            {
+              gradientUnits: "userSpaceOnUse",
+              cx: paint.center.x,
+              cy: paint.center.y,
+              r: Math.max(0, paint.radius),
+              fx: paint.focus?.x,
+              fy: paint.focus?.y,
+            },
+            stops,
+          );
+    return { [kind]: this.#define(gradient) };
+  }
+}
+
+/** Older SVG readers know no alpha inside colours, so it goes into its own attribute. */
+function colorAttributes(name: string, alphaName: string, color: string): Attributes {
+  const parsed = iuiTryParseColor(color);
+  if (!parsed) return { [name]: color };
+  const attributes: Attributes = { [name]: iuiFormatColor({ ...parsed, a: 1 }) };
+  if (parsed.a < 1) attributes[alphaName] = parsed.a;
+  return attributes;
+}
+
+function isSafeImage(address: string): boolean {
+  const scheme = /^\s*([a-z][a-z0-9+.-]*):/i.exec(address)?.[1]?.toLowerCase();
+  if (scheme === undefined || scheme === "http" || scheme === "https" || scheme === "blob") return true;
+  return scheme === "data" && /^\s*data:image\/(?:png|jpeg|gif|webp|avif|bmp)[;,]/i.test(address);
+}
+
+const escape = (text: string) =>
+  text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+
+export function iuiSvgToString({ tag, attributes, children }: IuiSvgNode): string {
+  const text = Object.entries(attributes)
+    .map(([name, value]) => ` ${name}="${escape(value)}"`)
+    .join("");
+  if (children.length === 0) return `<${tag}${text}/>`;
+  return `<${tag}${text}>${children.map((child) => (typeof child === "string" ? escape(child) : iuiSvgToString(child))).join("")}</${tag}>`;
+}
+
+/** Brings a live element in line with a description, touching only what differs. */
+export function iuiPatchSvg(element: Element, wanted: IuiSvgNode): void {
+  for (const name of element.getAttributeNames()) {
+    if (!(name in wanted.attributes) && !name.startsWith("data-") && name !== "class" && !name.startsWith("aria-")) {
+      element.removeAttribute(name);
+    }
+  }
+  for (const [name, value] of Object.entries(wanted.attributes)) {
+    if (name !== "xmlns" && element.getAttribute(name) !== value) element.setAttribute(name, value);
+  }
+  wanted.children.forEach((child, i) => {
+    const present = element.childNodes[i];
+    if (typeof child === "string") {
+      if (present?.nodeType === 3) {
+        if (present.nodeValue !== child) present.nodeValue = child;
+      } else replaceAt(element, present, element.ownerDocument.createTextNode(child));
+      return;
+    }
+    let target = present;
+    if (present?.nodeType !== 1 || (present as Element).localName !== child.tag) {
+      target = element.ownerDocument.createElementNS("http://www.w3.org/2000/svg", child.tag);
+      replaceAt(element, present, target);
+    }
+    iuiPatchSvg(target as Element, child);
+  });
+  while (element.childNodes.length > wanted.children.length) element.lastChild!.remove();
+}
+
+function replaceAt(parent: Element, present: ChildNode | undefined, next: Node): void {
+  if (present) parent.replaceChild(next, present);
+  else parent.appendChild(next);
+}
