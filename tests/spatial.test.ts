@@ -36,7 +36,7 @@ import {
   iuiVec3Dot,
   iuiVec3Normalize,
 } from "../src/spatial3d/index.ts";
-import { lensMatrix } from "../src/spatial3d/webgl.ts";
+import { iuiLensMatrix } from "../src/spatial3d/webgl.ts";
 import { IuiTimeline } from "../src/timeline/index.ts";
 
 const near = (actual: number, expected: number, tolerance = 1e-6) =>
@@ -120,7 +120,7 @@ test("css, painter and graphics card agree on every position", () => {
     // The browser first pushes the layer by the perspective, then divides by what is left of it.
     const share = 600 / (600 - (seen.z + 600));
     near(seen.x * share * 1.3, painter.x, 1e-6);
-    const lens = lensMatrix(camera, 400, 300);
+    const lens = iuiLensMatrix(camera, 400, 300);
     const row = (r: number) => lens[r]! * seen.x + lens[r + 4]! * seen.y + lens[r + 8]! * seen.z + lens[r + 12]!;
     near((row(0) / row(3)) * 200, painter.x, 1e-6);
     near((row(1) / row(3)) * -150, painter.y, 1e-6);

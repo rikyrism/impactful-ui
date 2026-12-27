@@ -10,7 +10,7 @@ export interface IuiSpriteOptions {
   maxSize?: number;
 }
 
-export interface IuiSprite {
+export interface IuiSpriteCell {
   index: number;
   sheet: number;
   x: number;
@@ -21,7 +21,7 @@ export interface IuiSprite {
 
 export interface IuiSpriteSheets {
   sheets: IuiPixels[];
-  sprites: IuiSprite[];
+  sprites: IuiSpriteCell[];
   columns: number;
 }
 
@@ -41,7 +41,7 @@ export function iuiPackSprites(frames: readonly IuiPixels[], options: IuiSpriteO
   const columns = Math.max(1, Math.min(options.columns ?? square, fitAcross, frames.length));
   const perSheet = columns * fitDown;
   const sheets: IuiPixels[] = [];
-  const sprites: IuiSprite[] = [];
+  const sprites: IuiSpriteCell[] = [];
   for (let start = 0; start < frames.length; start += perSheet) {
     const group = frames.slice(start, start + perSheet);
     const sheetWidth = columns * cellWidth;

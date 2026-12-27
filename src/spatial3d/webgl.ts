@@ -119,7 +119,7 @@ export class IuiWebglSpace {
     gl.uniform3f(uniform("light"), x, y, z);
     gl.uniform1f(uniform("ambient"), this.ambient);
 
-    const lens = iuiMatrix4Multiply(lensMatrix(camera, width, height), camera.viewMatrix);
+    const lens = iuiMatrix4Multiply(iuiLensMatrix(camera, width, height), camera.viewMatrix);
     const used = new Set<object>();
     const calls: { layer: number; solid: boolean; depth: number; run: () => void }[] = [];
     this.world.walk((node, world, opacity, layer) => {
@@ -220,7 +220,7 @@ export class IuiWebglSpace {
 }
 
 /** Maps what the camera sees to the cube a graphics card works in, with y pointing up. */
-export function lensMatrix(camera: IuiCamera, width: number, height: number): number[] {
+export function iuiLensMatrix(camera: IuiCamera, width: number, height: number): number[] {
   const [sx, sy] = [(2 * camera.zoom) / width, (-2 * camera.zoom) / height];
   if (camera.flat) {
     const reach = 1e5;

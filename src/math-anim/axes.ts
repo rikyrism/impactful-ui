@@ -87,23 +87,23 @@ export class IuiAxes extends IuiGroup {
   }
 
   /** Adds the graph of `y = f(x)`. */
-  plot(f: (x: number) => number, options: IuiShapeOptions & IuiCurveOptions & { from?: number; to?: number } = {}): IuiCurve {
+  plot(f: (x: number) => number, options: IuiShapeOptions & IuiCurveOptions & { from?: number; to?: number } = {}): IuiAxesCurve {
     const { from, to, tolerance, samples, ...look } = options;
     const how = Object.fromEntries(Object.entries({ from, to, tolerance, samples }).filter(([, value]) => value !== undefined));
     return this.curve((plane) => iuiPlotFunction(plane, f, how), look);
   }
 
-  plotParametric(f: (t: number) => IuiPoint, from: number, to: number, look: IuiShapeOptions = {}): IuiCurve {
+  plotParametric(f: (t: number) => IuiPoint, from: number, to: number, look: IuiShapeOptions = {}): IuiAxesCurve {
     return this.curve((plane) => iuiPlotParametric(plane, f, from, to), look);
   }
 
-  plotImplicit(f: (x: number, y: number) => number, look: IuiShapeOptions = {}): IuiCurve {
+  plotImplicit(f: (x: number, y: number) => number, look: IuiShapeOptions = {}): IuiAxesCurve {
     return this.curve((plane) => iuiPlotImplicit(plane, f), look);
   }
 
   /** Adds any outline worked out from the axes. It is redone whenever they change. */
-  curve(build: (plane: IuiPlane) => IuiPath, look: IuiShapeOptions = {}): IuiCurve {
-    const curve = new IuiCurve(this, build, { stroke: this.color, strokeWidth: 2, join: "round", cap: "round", ...look });
+  curve(build: (plane: IuiPlane) => IuiPath, look: IuiShapeOptions = {}): IuiAxesCurve {
+    const curve = new IuiAxesCurve(this, build, { stroke: this.color, strokeWidth: 2, join: "round", cap: "round", ...look });
     this.add(curve);
     return curve;
   }
@@ -111,7 +111,7 @@ export class IuiAxes extends IuiGroup {
   override changed(impact: IuiImpact = "shape"): void {
     if (impact === "shape") {
       this.#plane = null;
-      for (const child of this.children) if (child instanceof IuiCurve) child.changed("shape");
+      for (const child of this.children) if (child instanceof IuiAxesCurve) child.changed("shape");
     }
     super.changed(impact);
   }
@@ -213,7 +213,7 @@ iuiDefineProps(IuiAxes, "paint", {
 });
 
 /** Outline that depends on a coordinate system and stays within its frame. */
-export class IuiCurve extends IuiShape {
+export class IuiAxesCurve extends IuiShape {
   readonly axes: IuiAxes;
   #build: (plane: IuiPlane) => IuiPath;
 
