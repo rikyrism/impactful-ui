@@ -137,8 +137,16 @@ function mixParts(from: Part[], to: Part[], options: IuiMixOptions): IuiMixer<st
   return (t) => steps.map((step) => step(t)).join("");
 }
 
+const LENGTH = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:%|[a-z]+)|(?:calc|min|max|clamp)\(.*\))$/is;
+
+/** Two lengths of any form can always be blended by letting the browser do the sum. */
+function mixLengths(from: string, to: string): IuiMixer<string> | null {
+  if (!LENGTH.test(from.trim()) || !LENGTH.test(to.trim())) return null;
+  return (t) => `calc(${from.trim()} * ${print(1 - t)} + ${to.trim()} * ${print(t)})`;
+}
+
 function mixText(from: string, to: string, options: IuiMixOptions): IuiMixer<string> {
-  const blend = mixParts(iuiSplitValue(from), iuiSplitValue(to), options);
+  const blend = mixParts(iuiSplitValue(from), iuiSplitValue(to), options) ?? mixLengths(from, to);
   return (t) => (t === 0 ? from : t === 1 ? to : blend ? blend(t) : t < 0.5 ? from : to);
 }
 
@@ -147,7 +155,9 @@ export function iuiCanMix(from: unknown, to: unknown): boolean {
   if (typeof from === "number" && typeof to === "number") return true;
   if (typeof from === "object" && typeof to === "object") return from !== null && to !== null;
   if (!["string", "number"].includes(typeof from) || !["string", "number"].includes(typeof to)) return false;
-  return mixParts(iuiSplitValue(String(from)), iuiSplitValue(String(to)), {}) !== null;
+  const a = String(from);
+  const b = String(to);
+  return (mixParts(iuiSplitValue(a), iuiSplitValue(b), {}) ?? mixLengths(a, b)) !== null;
 }
 
 /**
