@@ -14,10 +14,19 @@ import { useClientLayoutEffect } from "./values.ts";
 export function useIuiScope(setup: (scope: IuiScope) => void | (() => void), deps: DependencyList): void {
   useClientLayoutEffect(() => {
     const scope = new IuiScope({ detached: true });
-    const cleanup = scope.run(() => setup(scope));
-    return () => {
+    let cleanup: void | (() => void);
+    try {
+      cleanup = scope.run(() => setup(scope));
+    } catch (error) {
       scope.dispose();
-      cleanup?.();
+      throw error;
+    }
+    return () => {
+      try {
+        cleanup?.();
+      } finally {
+        scope.dispose();
+      }
     };
   }, deps);
 }
@@ -46,7 +55,7 @@ export function useIuiTimeline<E extends Element>(
     build(made, ref.current);
     timeline.current = made;
     if (!iuiMotionGuard.plan("move").run) made.finish();
-    else if (autoplay) made.seek(0).play();
+    else if (autoplay) made.restart();
     return () => {
       made.revert();
       timeline.current = null;
@@ -91,10 +100,11 @@ export function useIuiScroll(options: Pick<IuiScrollOptions, "axis" | "range"> &
 }
 
 /**
- * Keeps an element on the page until its way out has been played.
+ * Keeps an element on the page until its way out has been played. `leave` returns the timeline
+ * that plays it, which is taken back when the element opens again midway, or a promise.
  * `if (!isMounted) return null; return <div ref={ref} />`.
  */
-export function useIuiPresence<E extends HTMLElement>(open: boolean, leave: (element: E) => PromiseLike<unknown> | void): { isMounted: boolean; ref: RefObject<E | null> } {
+export function useIuiPresence<E extends HTMLElement>(open: boolean, leave: (element: E) => IuiTimeline | PromiseLike<unknown> | void): { isMounted: boolean; ref: RefObject<E | null> } {
   const [isMounted, setMounted] = useState(open);
   const ref = useRef<E | null>(null);
   const latest = useRef(leave);
@@ -118,15 +128,23 @@ export function useIuiPresence<E extends HTMLElement>(open: boolean, leave: (ele
     // Nobody should click or focus something that is about to go.
     element.inert = true;
     let current = true;
+    let playing: IuiTimeline | null = null;
     const done = () => {
       if (current) setMounted(false);
     };
     Promise.resolve()
-      .then(() => (current ? latest.current(element) : undefined))
+      .then(() => {
+        if (!current) return;
+        const way = latest.current(element);
+        if (!(way instanceof IuiTimeline)) return way;
+        playing = way;
+        return way.finished;
+      })
       .catch(iuiReportError)
       .then(done);
     return () => {
       current = false;
+      playing?.revert();
     };
   }, [open, isMounted]);
   return { isMounted: isMounted || open, ref };

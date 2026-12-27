@@ -63,7 +63,10 @@ export function useIuiSpring(target: number, options: UseIuiSpringOptions = {}):
     mover.spring = JSON.parse(settings) as IuiSpringOptions;
     if (mover.target === target && !mover.isMoving) return;
     if (iuiMotionGuard.plan("move").run) mover.to(target);
-    else mover.jump(target);
+    else {
+      mover.jump(target);
+      latest.current?.(target);
+    }
   }, [mover, target, settings]);
   // Stopped rather than disposed, because development mode unmounts and mounts once more.
   useEffect(() => () => void mover.stop(), [mover]);

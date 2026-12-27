@@ -82,7 +82,7 @@ export function Panel({ open }: { open: boolean }) {
 }
 
 export function Notice({ open }: { open: boolean }) {
-  const { isMounted, ref } = useIuiPresence<HTMLDivElement>(open, (element) => new IuiTimeline().to(element, { opacity: 0 }, { duration: 150 }).play().finished);
+  const { isMounted, ref } = useIuiPresence<HTMLDivElement>(open, (element) => new IuiTimeline().to(element, { opacity: 0 }, { duration: 150 }).play());
   return isMounted ? <div ref={ref}>Saved</div> : null;
 }
 
