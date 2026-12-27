@@ -1,3 +1,4 @@
+import { iuiPngAddress } from "../export/png.ts";
 import { iuiFormatColor, iuiTryParseColor } from "../core/color.ts";
 import { IuiError } from "../core/errors.ts";
 import { iuiRound } from "../core/math.ts";
@@ -131,8 +132,7 @@ export class IuiSvgSurface implements IuiSurface {
   }
 
   image(source: IuiImageSource, box: IuiBox): void {
-    const href =
-      typeof source === "string" ? source : "currentSrc" in source ? source.currentSrc || (source as HTMLImageElement).src : "";
+    const href = imageAddress(source);
     if (!href || !isSafeImage(href)) return;
     this.#current.children.push(
       node("image", { href, x: box.x, y: box.y, width: box.width, height: box.height, preserveAspectRatio: "none" }),
@@ -197,6 +197,19 @@ function colorAttributes(name: string, alphaName: string, color: string): Attrib
   const attributes: Attributes = { [name]: iuiFormatColor({ ...parsed, a: 1 }) };
   if (parsed.a < 1) attributes[alphaName] = parsed.a;
   return attributes;
+}
+
+/** Address of any image. Pixels and canvases are written into the drawing itself. */
+function imageAddress(source: IuiImageSource): string {
+  if (typeof source === "string") return source;
+  if ("data" in source && source.data instanceof Uint8ClampedArray) return iuiPngAddress({ width: source.width, height: source.height, data: source.data });
+  if ("currentSrc" in source) return source.currentSrc || (source as HTMLImageElement).src;
+  // Reading a canvas fails when it holds pictures from another site.
+  try {
+    return "toDataURL" in source ? source.toDataURL() : "";
+  } catch {
+    return "";
+  }
 }
 
 function isSafeImage(address: string): boolean {

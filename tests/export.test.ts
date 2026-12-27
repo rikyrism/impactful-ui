@@ -8,6 +8,7 @@ import {
   IuiGifWriter,
   IuiPaletteBuilder,
   iuiEncodePng,
+  iuiPngAddress,
   iuiExportGif,
   iuiFrameTimes,
   iuiMapToPalette,
@@ -255,4 +256,15 @@ test("sprites pack into sheets and css", () => {
   assert.match(iuiSpriteCss("spin", row, 500, "a.png"), /steps\(10\)/);
   assert.throws(() => iuiSpriteCss("spin", iuiPackSprites(frames), 500, "a.png"), IuiError);
   assert.throws(() => iuiPackSprites([]), IuiError);
+});
+
+test("images inside svg keep every pixel", async () => {
+  const random = new IuiRandom(4);
+  for (const [width, height] of [[1, 1], [3, 2], [200, 110]] as const) {
+    const data = Uint8ClampedArray.from({ length: width * height * 4 }, () => random.next() * 256);
+    const png = Buffer.from(iuiPngAddress({ width, height, data }).split(",")[1]!, "base64");
+    const at = png.indexOf("IDAT");
+    const raw = inflateSync(png.subarray(at + 4, at + 4 + png.readUInt32BE(at - 4)));
+    for (let y = 0; y < height; y++) assert.ok(raw.subarray(y * (width * 4 + 1) + 1, (y + 1) * (width * 4 + 1)).equals(Buffer.from(data.buffer, y * width * 4, width * 4)));
+  }
 });

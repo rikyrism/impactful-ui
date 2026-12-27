@@ -24,21 +24,11 @@ function chunk(type: string, body: Uint8Array): Uint8Array {
   return result;
 }
 
-/** Lossless still image. Uses the compression built into browsers and Node. */
-export async function iuiEncodePng({ width, height, data }: IuiPixels): Promise<Uint8Array> {
-  if (typeof CompressionStream !== "function") throw new IuiError("unsupported", "PNG output needs CompressionStream");
+const checkSize = ({ width, height, data }: IuiPixels): void => {
   if (data.length !== width * height * 4 || data.length === 0) throw new IuiError("invalid-argument", "the pixel data does not match its size");
-  const stride = width * 4;
-  const raw = new Uint8Array((stride + 1) * height);
-  for (let y = 0; y < height; y++) {
-    const row = data.subarray(y * stride, (y + 1) * stride);
-    const at = y * (stride + 1);
-    // Storing the change against the row above shrinks flat and repeated areas well.
-    raw[at] = y === 0 ? 0 : 2;
-    for (let x = 0; x < stride; x++) raw[at + 1 + x] = y === 0 ? row[x]! : row[x]! - data[(y - 1) * stride + x]!;
-  }
-  const packed = new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate")));
-  const body = new Uint8Array(await packed.arrayBuffer());
+};
+
+function assemble(width: number, height: number, body: Uint8Array): Uint8Array {
   const head = new Uint8Array(13);
   const view = new DataView(head.buffer);
   view.setUint32(0, width);
@@ -57,4 +47,52 @@ export async function iuiEncodePng({ width, height, data }: IuiPixels): Promise<
     offset += part.length;
   }
   return result;
+}
+
+/** Lossless still image. Uses the compression built into browsers and Node. */
+export async function iuiEncodePng(pixels: IuiPixels): Promise<Uint8Array> {
+  if (typeof CompressionStream !== "function") throw new IuiError("unsupported", "PNG output needs CompressionStream");
+  checkSize(pixels);
+  const { width, height, data } = pixels;
+  const stride = width * 4;
+  const raw = new Uint8Array((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const row = data.subarray(y * stride, (y + 1) * stride);
+    const at = y * (stride + 1);
+    // Storing the change against the row above shrinks flat and repeated areas well.
+    raw[at] = y === 0 ? 0 : 2;
+    for (let x = 0; x < stride; x++) raw[at + 1 + x] = y === 0 ? row[x]! : row[x]! - data[(y - 1) * stride + x]!;
+  }
+  const packed = new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate")));
+  return assemble(width, height, new Uint8Array(await packed.arrayBuffer()));
+}
+
+/** The same picture as a data address, at once but without compression. Meant for small images inside SVG. */
+export function iuiPngAddress(pixels: IuiPixels): string {
+  checkSize(pixels);
+  const { width, height, data } = pixels;
+  const stride = width * 4;
+  const raw = new Uint8Array((stride + 1) * height);
+  for (let y = 0; y < height; y++) raw.set(data.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
+  const LIMIT = 0xffff;
+  const blocks = Math.ceil(raw.length / LIMIT);
+  const body = new Uint8Array(2 + raw.length + blocks * 5 + 4);
+  body.set([0x78, 0x01]);
+  let [a, b, out] = [1, 0, 2];
+  for (let from = 0; from < raw.length; from += LIMIT) {
+    const part = raw.subarray(from, from + LIMIT);
+    const size = part.length;
+    body.set([from + LIMIT >= raw.length ? 1 : 0, size & 255, size >> 8, ~size & 255, (~size >> 8) & 255], out);
+    body.set(part, out + 5);
+    out += size + 5;
+    for (const byte of part) {
+      a = (a + byte) % 65521;
+      b = (b + a) % 65521;
+    }
+  }
+  new DataView(body.buffer).setUint32(out, ((b << 16) | a) >>> 0);
+  const png = assemble(width, height, body);
+  let text = "";
+  for (let i = 0; i < png.length; i += 8192) text += String.fromCharCode(...png.subarray(i, i + 8192));
+  return `data:image/png;base64,${btoa(text)}`;
 }
