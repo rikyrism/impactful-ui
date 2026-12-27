@@ -449,6 +449,162 @@ check("react keeps leaving elements until they are gone", async () => {
   root.unmount();
 });
 
+/** Loop that only moves when told to. */
+const steady = () => new iui.IuiScheduler({ source: iui.iuiManualSource(), maxDelta: Infinity });
+const boxes = (html: string) => [...room(html).children] as HTMLElement[];
+const left = (element: Element) => element.getBoundingClientRect().left;
+const touch = (target: EventTarget, type: string, x: number, y: number) =>
+  target.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, isPrimary: true, bubbles: true, cancelable: true, button: 0 }));
+
+check("a flip that starts midway goes on from what is seen", async () => {
+  const [a, b] = boxes('<div style="position:absolute;width:50px;height:50px;transition:transform .3s"></div>'.repeat(2)) as [HTMLElement, HTMLElement];
+  const scheduler = steady();
+  const options = { duration: 100, ease: "linear", scheduler } as const;
+  const move = (x: number, ...elements: HTMLElement[]) => () => {
+    for (const element of elements) element.style.left = `${x}px`;
+  };
+  const first = iui.iuiFlip([a, b], move(400, a, b), options);
+  await frame();
+  scheduler.step(50);
+  void iui.iuiFlip([b], move(0, b), options);
+  await frame();
+  near(left(a), 200, 1, "the untouched one");
+  near(left(b), 200, 1, "start of the way back");
+  scheduler.step(25);
+  near(left(b), 150, 1, "a quarter of the way back");
+  scheduler.step(24);
+  near(left(a), 396, 2, "the untouched one near its end");
+  scheduler.step(100);
+  await first;
+  equal([left(a), left(b), a.style.transform, a.style.transition], [400, 0, "", "transform 0.3s"], "end");
+});
+
+check("flips fade in what was hidden and end with their scope", async () => {
+  const [hidden] = boxes('<div style="display:none;position:absolute;left:300px;width:50px;height:50px"></div>') as [HTMLElement];
+  const scheduler = steady();
+  const scope = new iui.IuiScope();
+  const run = scope.run(() => iui.iuiFlip([hidden], () => void (hidden.style.display = "block"), { duration: 100, ease: "linear", scheduler }));
+  await frame();
+  scheduler.step(50);
+  equal([left(hidden), hidden.style.opacity], [300, "0.5"], "halfway");
+  scope.dispose();
+  await run;
+  equal([hidden.style.opacity, scheduler.isIdle], ["", true], "after the scope");
+});
+
+check("a press that turns into scrolling is no tap", () => {
+  const [pad] = boxes('<div style="width:100px;height:100px"></div>') as [HTMLElement];
+  const log: string[] = [];
+  const stop = iui.iuiOnPan(pad, { axis: "x", onTap: () => log.push("tap"), onMiss: () => log.push("miss"), onStart: () => log.push("start") });
+  for (const [y, end] of [[10, "pointerup"], [60, "pointerup"], [10, "pointercancel"]] as const) {
+    touch(pad, "pointerdown", 10, 10);
+    if (y !== 10) touch(window, "pointermove", 10, y);
+    touch(window, end, 10, y);
+  }
+  equal(log, ["tap", "miss", "miss"], "events");
+  stop();
+  let quit = () => {};
+  quit = iui.iuiOnPan(pad, { onDown: () => quit(), onStart: () => log.push("late") });
+  touch(pad, "pointerdown", 10, 10);
+  touch(window, "pointermove", 60, 10);
+  equal(log.length, 3, "events after stopping");
+});
+
+check("something held beyond its limit can be grabbed again without a jump", async () => {
+  const [card] = boxes('<div style="width:50px;height:50px"></div>') as [HTMLElement];
+  const scheduler = steady();
+  const drag = iui.iuiDragElement(card, { axis: "x", bounds: { x: { min: 0, max: 100 } }, scheduler });
+  touch(card, "pointerdown", 0, 10);
+  for (const x of [10, 150, 300]) touch(window, "pointermove", x, 10);
+  touch(window, "pointerup", 300, 10);
+  scheduler.step(16);
+  const seen = drag.offset.x;
+  if (seen <= 101) throw new Error("it was not stretched");
+  touch(card, "pointerdown", 200, 10);
+  touch(window, "pointermove", 204, 10);
+  near(drag.offset.x, seen, 4, "offset after grabbing");
+  touch(window, "pointercancel", 204, 10);
+  drag.dispose();
+});
+
+check("line heights and path data animate", () => {
+  const [text] = boxes('<p style="font-size:16px;line-height:2">x</p>') as [HTMLElement];
+  new iui.IuiTimeline({ scheduler: steady() }).to(text, { lineHeight: 1.5 }).finish();
+  equal(getComputedStyle(text).lineHeight, "24px", "line height");
+  const path = room('<svg><path d="M0 0L10 10"/></svg>').querySelector("path")!;
+  new iui.IuiTimeline({ scheduler: steady() }).to(path, { d: "M0 0L50 10" }).finish();
+  equal(path.getBBox().width, 50, "width of the path");
+});
+
+check("scroll links notice content that grows", async () => {
+  const container = room('<div style="height:100px;overflow:auto"><div style="height:200px"></div></div>').firstElementChild as HTMLElement;
+  const link = iui.iuiScrollLink({ container });
+  container.scrollTop = 50;
+  await until(() => Math.abs(link.progress.peek() - 0.5) < 0.01, "following");
+  (container.firstElementChild as HTMLElement).style.height = "600px";
+  await until(() => Math.abs(link.progress.peek() - 0.1) < 0.01, "noticing the growth");
+  container.append(Object.assign(document.createElement("div"), { style: "height:500px" }));
+  await until(() => Math.abs(link.progress.peek() - 0.05) < 0.01, "noticing something new");
+  link.dispose();
+});
+
+check("split text is read with its line breaks", () => {
+  const text = room("<p>Hello<br>World</p>").firstElementChild as HTMLElement;
+  const first = iui.iuiSplitText(text);
+  equal(text.firstElementChild!.textContent, "Hello World", "spoken text");
+  first.revert();
+  iui.iuiSplitText(text, "letter");
+  first.revert();
+  equal(text.dataset.iuiSplit, "letter", "mark after a second revert of the old one");
+});
+
+check("reopening takes a way out back", async () => {
+  let setOpen!: (open: boolean) => void;
+  function Notice() {
+    const [open, set] = useState(true);
+    setOpen = set;
+    const { isMounted, ref } = r.useIuiPresence<HTMLDivElement>(open, (element) => new iui.IuiTimeline().to(element, { opacity: 0 }, { duration: 120 }).play());
+    return isMounted ? h("div", { ref, id: "notice" }, "Saved") : null;
+  }
+  const container = room();
+  const root = createRoot(container);
+  root.render(h(Notice));
+  await until(() => container.querySelector("#notice") !== null, "mounting");
+  setOpen(false);
+  await wait(60);
+  setOpen(true);
+  await wait(200);
+  equal(getComputedStyle(container.querySelector("#notice")!).opacity, "1", "opacity");
+  setOpen(false);
+  await until(() => container.querySelector("#notice") === null, "leaving");
+  root.unmount();
+});
+
+check("timeline hooks respect the delay and less motion", async () => {
+  function Demo({ options }: { options: r.UseIuiTimelineOptions }) {
+    const { ref } = r.useIuiTimeline<HTMLDivElement>((t, root) => void t.from(root, { opacity: 0 }, { duration: 30 }).on("complete", () => (ended = performance.now())), [], options);
+    return h("div", { ref, id: "demo" }, "x");
+  }
+  let ended = 0;
+  const container = room();
+  const root = createRoot(container);
+  const start = performance.now();
+  root.render(h(Demo, { options: { delay: 250 } }));
+  await until(() => ended > 0, "the end");
+  if (ended - start < 240) throw new Error(`it ended after ${ended - start}ms`);
+  root.unmount();
+  iuiMotionGuard.choice = "reduce";
+  try {
+    const again = createRoot(container);
+    again.render(h(Demo, { options: { repeat: Infinity } }));
+    await until(() => container.querySelector("#demo") !== null, "mounting");
+    near(Number(getComputedStyle(container.querySelector("#demo")!).opacity), 1, 1e-3, "opacity of an endless one");
+    again.unmount();
+  } finally {
+    iuiMotionGuard.choice = "system";
+  }
+});
+
 check("server output is taken over without complaints", async () => {
   function Demo() {
     const x = r.useIuiSpring(1);
