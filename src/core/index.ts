@@ -8,3 +8,4 @@ export * from "./signal.ts";
 export * from "./scope.ts";
 export * from "./color.ts";
 export * from "./mix.ts";
+export * from "./matrix.ts";
