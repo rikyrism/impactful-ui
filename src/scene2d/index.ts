@@ -7,3 +7,4 @@ export * from "./shapes.ts";
 export * from "./text.ts";
 export * from "./pointer.ts";
 export * from "./stage.ts";
+export * from "./clip-node.ts";
