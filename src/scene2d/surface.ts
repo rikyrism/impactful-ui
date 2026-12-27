@@ -94,6 +94,8 @@ export interface IuiGroupState {
   mask?: IuiMask | null;
   /** The group holds overlapping parts, so it must fade as one picture instead of part by part. */
   isolate?: boolean;
+  /** Something inside is blended. A group that fades, clips or blends then keeps that blending to itself. */
+  blends?: boolean;
 }
 
 /** What every output knows how to do. Shapes and players only ever talk to this. */
@@ -118,6 +120,35 @@ export function iuiCleanStops(stops: readonly IuiGradientStop[]): IuiGradientSto
     floor = Math.min(1, Math.max(floor, Number.isFinite(at) ? at : 0));
     return { at: floor, color };
   });
+}
+
+/** Pictures that failed to load, are still loading or have no size. Drawing one would throw. */
+export function iuiIsBlank(source: IuiImageSource): boolean {
+  if (typeof source === "string") return source === "";
+  if ("naturalWidth" in source) return !source.complete || source.naturalWidth === 0;
+  // The width of a video is only an attribute, and mostly zero.
+  return !("videoWidth" in source) && "width" in source && (source.width === 0 || source.height === 0);
+}
+
+/** Whether a group needs a picture of its own before it is laid over the rest. */
+export function iuiNeedsLayer({ opacity = 1, blend = "normal", clip, mask, isolate, blends }: IuiGroupState): boolean {
+  const changes = opacity < 1 || blend !== "normal";
+  return mask != null || (isolate === true && changes) || (blends === true && (changes || clip != null));
+}
+
+/**
+ * Brings paints that outputs would understand differently into one form: a gradient without
+ * extent becomes its last colour, and a focus outside its circle moves to just inside.
+ */
+export function iuiSettlePaint(paint: IuiPaint): IuiPaint {
+  if (typeof paint === "string") return paint;
+  const extent = paint.type === "linear" ? Math.hypot(paint.to.x - paint.from.x, paint.to.y - paint.from.y) : paint.radius;
+  if (!(extent > 0)) return paint.stops[paint.stops.length - 1]?.color ?? "transparent";
+  if (paint.type === "linear" || !paint.focus) return paint;
+  const { center, focus, radius } = paint;
+  const [dx, dy] = [focus.x - center.x, focus.y - center.y];
+  const far = Math.hypot(dx, dy) / (radius * 0.99);
+  return far <= 1 ? paint : { ...paint, focus: { x: center.x + dx / far, y: center.y + dy / far } };
 }
 
 /** Runs `body` inside a group and closes the group even if it throws. */

@@ -21,6 +21,8 @@ import {
   type IuiSurface,
   type IuiTextRun,
   iuiCleanStops,
+  iuiNeedsLayer,
+  iuiSettlePaint,
 } from "./surface.ts";
 
 export interface IuiPixels {
@@ -104,9 +106,9 @@ export class IuiRasterSurface implements IuiSurface {
       layer: this.#layer,
       blend: this.#blend,
     });
-    const { matrix, opacity = 1, blend = "normal", clip, mask } = state;
+    const { matrix, opacity = 1, blend = "normal", clip } = state;
     if (matrix) this.#matrix = iuiMatrixMultiply(this.#matrix, matrix);
-    if (mask != null || (state.isolate === true && (opacity < 1 || blend !== "normal"))) {
+    if (iuiNeedsLayer(state)) {
       this.#layer = this.#newLayer();
       this.#alpha = 1;
       this.#blend = "normal";
@@ -186,6 +188,7 @@ export class IuiRasterSurface implements IuiSurface {
       this.skipped.add("text");
       return;
     }
+    if (run.letterSpacing) this.skipped.add("letter spacing");
     this.fill(outline.transform([1, 0, 0, 1, run.x, run.y]), run.paint);
   }
 
@@ -195,7 +198,7 @@ export class IuiRasterSurface implements IuiSurface {
       return;
     }
     const { width, height, data } = source;
-    if (!(width > 0 && height > 0) || box.width === 0 || box.height === 0) return;
+    if (!(width > 0 && height > 0 && box.width > 0 && box.height > 0)) return;
     const back = iuiMatrixInvert(iuiMatrixMultiply(this.#matrix, [box.width / width, 0, 0, box.height / height, box.x, box.y]));
     if (!back) return;
     const [right, bottom] = [box.x + box.width, box.y + box.height];
@@ -227,7 +230,8 @@ export class IuiRasterSurface implements IuiSurface {
     return { color: new Float32Array(this.width * this.height * 4) };
   }
 
-  #paint(rings: IuiPoint[][], paint: IuiPaint, rule: IuiFillRule): void {
+  #paint(rings: IuiPoint[][], given: IuiPaint, rule: IuiFillRule): void {
+    const paint = iuiSettlePaint(given);
     if (typeof paint === "string") {
       const [r, g, b, a] = premultiplied(readColor(paint));
       if (a > 0) this.#scan(rings, rule, (at, coverage) => this.#put(at, coverage, r, g, b, a));
@@ -320,7 +324,10 @@ function readColor(text: string): IuiColor {
 const premultiplied = ({ r, g, b, a }: IuiColor): [number, number, number, number] => [r * a, g * a, b * a, a];
 
 function gradientRamp(stops: readonly { at: number; color: string }[]): Float32Array {
-  const clean = iuiCleanStops(stops).map(({ at, color }) => ({ at, color: premultiplied(readColor(color)) }));
+  const clean = iuiCleanStops(stops).map(({ at, color }) => {
+    const { r, g, b, a } = readColor(color);
+    return { at, color: [r, g, b, a] };
+  });
   const ramp = new Float32Array(1024 * 4);
   let i = 0;
   for (let n = 0; n < 1024; n++) {
@@ -329,7 +336,10 @@ function gradientRamp(stops: readonly { at: number; color: string }[]): Float32A
     const a = clean[i]!;
     const b = clean[Math.min(i + 1, clean.length - 1)]!;
     const mix = b.at === a.at ? 0 : Math.min(1, Math.max(0, (t - a.at) / (b.at - a.at)));
-    for (let k = 0; k < 4; k++) ramp[n * 4 + k] = a.color[k]! + (b.color[k]! - a.color[k]!) * mix;
+    // Mixed first and multiplied by alpha afterwards, the way browsers do it.
+    const alpha = a.color[3]! + (b.color[3]! - a.color[3]!) * mix;
+    for (let k = 0; k < 3; k++) ramp[n * 4 + k] = (a.color[k]! + (b.color[k]! - a.color[k]!) * mix) * alpha;
+    ramp[n * 4 + 3] = alpha;
   }
   return ramp;
 }
@@ -338,10 +348,9 @@ function gradientShare(paint: Exclude<IuiPaint, string>): (point: IuiPoint) => n
   if (paint.type === "linear") {
     const [dx, dy] = [paint.to.x - paint.from.x, paint.to.y - paint.from.y];
     const square = dx * dx + dy * dy;
-    return square === 0 ? () => 1 : ({ x, y }) => ((x - paint.from.x) * dx + (y - paint.from.y) * dy) / square;
+    return ({ x, y }) => ((x - paint.from.x) * dx + (y - paint.from.y) * dy) / square;
   }
   const { center, radius } = paint;
-  if (!(radius > 0)) return () => 1;
   const focus = paint.focus ?? center;
   const [fx, fy] = [focus.x - center.x, focus.y - center.y];
   const room = radius * radius - fx * fx - fy * fy;
@@ -349,7 +358,6 @@ function gradientShare(paint: Exclude<IuiPaint, string>): (point: IuiPoint) => n
     const [px, py] = [x - focus.x, y - focus.y];
     const square = px * px + py * py;
     if (square === 0) return 0;
-    if (room <= 0) return 1;
     // Distance from the focus to the rim in this direction.
     const along = px * fx + py * fy;
     return square / (Math.sqrt(along * along + square * room) - along);
@@ -414,34 +422,45 @@ function compose(color: Float32Array, i: number, r: number, g: number, b: number
   color[i + 3] = a + under * rest;
 }
 
+interface Line {
+  points: IuiPoint[];
+  closed: boolean;
+  /** Direction, for dashes so short that they are a single point. */
+  heading?: IuiPoint;
+}
+
 /** Cuts lines into dashes, carrying the pattern on through corners. */
-function dashLines(lines: { points: IuiPoint[]; closed: boolean }[], pattern: readonly number[], offset: number) {
+function dashLines(lines: Line[], pattern: readonly number[], offset: number): Line[] {
   const dashes = pattern.map((length) => Math.max(0, length));
   if (dashes.length % 2 === 1) dashes.push(...dashes);
   const period = dashes.reduce((sum, length) => sum + length, 0);
   if (!(period > 0)) return lines;
-  const result: { points: IuiPoint[]; closed: boolean }[] = [];
+  const result: Line[] = [];
   for (const { points, closed } of lines) {
+    const begin = result.length;
     let left = ((offset % period) + period) % period;
     let slot = 0;
-    while (left >= dashes[slot]!) {
+    // A dash without length still counts when the line begins on it, since its caps are drawn.
+    while (left > dashes[slot]! || (left === dashes[slot]! && left > 0)) {
       left -= dashes[slot]!;
       slot = (slot + 1) % dashes.length;
     }
     let remaining = dashes[slot]! - left;
+    const startsOn = slot % 2 === 0;
     const route = closed ? [...points, points[0]!] : points;
     let current: IuiPoint[] = slot % 2 === 0 ? [route[0]!] : [];
     for (let i = 1; i < route.length; i++) {
       let from = route[i - 1]!;
       const to = route[i]!;
       let size = Math.hypot(to.x - from.x, to.y - from.y);
+      const heading = size > 0 ? { x: (to.x - from.x) / size, y: (to.y - from.y) / size } : { x: 1, y: 0 };
       while (size > remaining) {
         const share = remaining / size;
         from = { x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share };
         size -= remaining;
         if (slot % 2 === 0) {
           current.push(from);
-          result.push({ points: current, closed: false });
+          result.push({ points: current, closed: false, heading });
           current = [];
         } else current = [from];
         slot = (slot + 1) % dashes.length;
@@ -450,7 +469,12 @@ function dashLines(lines: { points: IuiPoint[]; closed: boolean }[], pattern: re
       remaining -= size;
       if (slot % 2 === 0) current.push(to);
     }
-    if (current.length > 1) result.push({ points: current, closed: false });
+    if (current.length <= 1) continue;
+    const first = result[begin];
+    // On a closed path the dash that runs into the start is the one that began there.
+    if (!closed || !startsOn) result.push({ points: current, closed: false });
+    else if (first) first.points = [...current, ...first.points.slice(1)];
+    else result.push({ points, closed: true });
   }
   return result;
 }
@@ -477,27 +501,28 @@ export function iuiStrokeOutline(path: IuiPath, stroke: IuiStroke, tolerance = F
       }),
     );
 
-  let lines = path.flatten(tolerance).map((points, i) => {
+  let lines = path.flatten(tolerance).map((points, i): Line => {
     const { closed } = path.subpaths[i]!;
     const clean = points.filter((p, k) => k === 0 || Math.hypot(p.x - points[k - 1]!.x, p.y - points[k - 1]!.y) > 1e-9);
     const first = clean[0]!;
     const last = clean[clean.length - 1]!;
     if (closed && clean.length > 1 && Math.hypot(first.x - last.x, first.y - last.y) <= 1e-9) clean.pop();
-    return { points: clean, closed: closed && clean.length > 2 };
+    return { points: clean, closed: closed && clean.length > 1 };
   });
   if (stroke.dash?.some((length) => length > 0)) lines = dashLines(lines, stroke.dash, stroke.dashOffset ?? 0);
 
-  for (const { points: raw, closed } of lines) {
+  for (const { points: raw, closed, heading = { x: 1, y: 0 } } of lines) {
     const points = raw.filter((p, k) => k === 0 || Math.hypot(p.x - raw[k - 1]!.x, p.y - raw[k - 1]!.y) > 1e-9);
     if (points.length < 2) {
       const spot = points[0];
       if (spot && cap === "round") disc(spot);
       else if (spot && cap === "square") {
+        const [dx, dy] = [heading.x * half, heading.y * half];
         add([
-          { x: spot.x - half, y: spot.y - half },
-          { x: spot.x + half, y: spot.y - half },
-          { x: spot.x + half, y: spot.y + half },
-          { x: spot.x - half, y: spot.y + half },
+          { x: spot.x - dx + dy, y: spot.y - dy - dx },
+          { x: spot.x + dx + dy, y: spot.y + dy - dx },
+          { x: spot.x + dx - dy, y: spot.y + dy + dx },
+          { x: spot.x - dx - dy, y: spot.y - dy + dx },
         ]);
       }
       continue;

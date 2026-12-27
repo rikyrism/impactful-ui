@@ -1,5 +1,5 @@
 import type { IuiBox, IuiPoint } from "../core/matrix.ts";
-import { IuiPath, iuiIsStraight } from "../vector/path.ts";
+import { IuiPath, type IuiSubpath } from "../vector/path.ts";
 import {
   type IuiCornerRadius,
   iuiArcPath,
@@ -81,7 +81,7 @@ export abstract class IuiShape extends IuiNode {
     const box = outline.bounds();
     if (!box || !this.#strokes) return box;
     const half = this.strokeWidth / 2;
-    const cornered = this.join === "miter" && outline.subpaths.some(({ curves }) => curves.length > 1 && curves.some(iuiIsStraight));
+    const cornered = this.join === "miter" && outline.subpaths.some(hasCorner);
     const reach = half * Math.max(cornered ? this.miterLimit : 1, this.cap === "square" ? Math.SQRT2 : 1);
     return { x: box.x - reach, y: box.y - reach, width: box.width + 2 * reach, height: box.height + 2 * reach };
   }
@@ -101,6 +101,25 @@ export abstract class IuiShape extends IuiNode {
     const { strokeWidth: width, cap, join, miterLimit, dash, dashOffset } = this;
     surface.stroke(outline, { paint: this.stroke, width, cap, join, miterLimit, ...(dash ? { dash, dashOffset } : {}) });
   }
+}
+
+/** Direction in which a curve ends, or in which it begins when it is read backwards. */
+function heading(...points: readonly IuiPoint[]): IuiPoint | null {
+  const [tip, ...rest] = points;
+  const from = rest.find((point) => Math.hypot(tip!.x - point.x, tip!.y - point.y) > 1e-9);
+  if (!from) return null;
+  const size = Math.hypot(tip!.x - from.x, tip!.y - from.y);
+  return { x: (tip!.x - from.x) / size, y: (tip!.y - from.y) / size };
+}
+
+/** Whether two neighbouring curves meet at an angle, where a sharp join sticks out. */
+function hasCorner({ curves, closed }: IuiSubpath): boolean {
+  return curves.some((curve, i) => {
+    const next = curves[i + 1] ?? (closed ? curves[0] : undefined);
+    if (!next || next === curve) return false;
+    const [into, back] = [heading(curve.p3, curve.p2, curve.p1, curve.p0), heading(next.p0, next.p1, next.p2, next.p3)];
+    return into !== null && back !== null && Math.hypot(into.x + back.x, into.y + back.y) > 0.01;
+  });
 }
 
 iuiDefineProps(IuiShape, "paint", {

@@ -139,10 +139,15 @@ export abstract class IuiNode {
   /** How many overlapping parts it paints. More than one needs care when fading. */
   abstract get layers(): number;
 
+  /** True when something inside is blended with what lies below it. */
+  get blends(): boolean {
+    return false;
+  }
+
   draw(surface: IuiSurface): void {
     const { opacity, blend, clip } = this;
     if (!this.visible || opacity <= 0) return;
-    const state = { matrix: this.matrix, opacity, blend, clip: clip && { path: clip }, isolate: this.layers > 1 };
+    const state = { matrix: this.matrix, opacity, blend, clip: clip && { path: clip }, isolate: this.layers > 1, blends: this.blends };
     iuiWithGroup(surface, state, () => this.paint(surface));
   }
 
@@ -268,6 +273,10 @@ export class IuiGroup extends IuiNode {
     const width = Math.min(box.x + box.width, cut.x + cut.width) - x;
     const height = Math.min(box.y + box.height, cut.y + cut.height) - y;
     return width >= 0 && height >= 0 ? { x, y, width, height } : null;
+  }
+
+  override get blends(): boolean {
+    return this.#children.some((child) => child.visible && (child.blend !== "normal" || child.blends));
   }
 
   hits(point: IuiPoint): boolean {

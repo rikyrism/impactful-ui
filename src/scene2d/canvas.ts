@@ -11,6 +11,9 @@ import {
   type IuiTextRun,
   iuiCleanStops,
   iuiCssFont,
+  iuiIsBlank,
+  iuiNeedsLayer,
+  iuiSettlePaint,
 } from "./surface.ts";
 
 export type IuiContext2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -47,9 +50,8 @@ export class IuiCanvasSurface implements IuiSurface {
 
   push(state: IuiGroupState): void {
     const parent = this.#ctx;
-    const { opacity = 1, blend = "normal", clip, matrix, mask } = state;
-    const apart = mask != null || (state.isolate === true && (opacity < 1 || blend !== "normal"));
-    const buffer = apart ? this.#borrow() : null;
+    const { opacity = 1, blend = "normal", clip, matrix } = state;
+    const buffer = iuiNeedsLayer(state) ? this.#borrow() : null;
     this.#stack.push({ state, parent, buffer });
     const ctx = buffer ?? parent;
     ctx.save();
@@ -143,7 +145,8 @@ export class IuiCanvasSurface implements IuiSurface {
   }
 
   image(source: IuiImageSource, { x, y, width, height }: IuiBox): void {
-    if (typeof source === "string" || width === 0 || height === 0) return;
+    if (typeof source === "string" || !(width > 0 && height > 0)) return;
+    if (iuiIsBlank(source)) return;
     const picture = "data" in source && source.data instanceof Uint8ClampedArray ? this.#pixels(source as ImageData) : source;
     if (picture) this.#ctx.drawImage(picture as CanvasImageSource, x, y, width, height);
   }
@@ -157,7 +160,8 @@ export class IuiCanvasSurface implements IuiSurface {
     return ctx.canvas;
   }
 
-  #style(paint: IuiPaint): string | CanvasGradient {
+  #style(given: IuiPaint): string | CanvasGradient {
+    const paint = iuiSettlePaint(given);
     if (typeof paint === "string") return paint;
     const gradient =
       paint.type === "linear"
@@ -168,7 +172,7 @@ export class IuiCanvasSurface implements IuiSurface {
             0,
             paint.center.x,
             paint.center.y,
-            Math.max(0, paint.radius),
+            paint.radius,
           );
     for (const { at, color } of iuiCleanStops(paint.stops)) gradient.addColorStop(at, color);
     return gradient;

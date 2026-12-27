@@ -13,6 +13,8 @@ import {
   type IuiSurface,
   type IuiTextRun,
   iuiCleanStops,
+  iuiIsBlank,
+  iuiSettlePaint,
 } from "./surface.ts";
 
 type Attributes = Record<string, string | number | undefined>;
@@ -24,15 +26,22 @@ export interface IuiSvgNode {
   children: (IuiSvgNode | string)[];
 }
 
+/** Rounded for the eye, but tiny values keep their first digits, since a group may enlarge them again. */
+function short(value: number, digits: number): string {
+  const size = Math.abs(value);
+  if (size < 1e-12) return "0";
+  return String(size < 10 ** (2 - digits) ? Number(value.toPrecision(4)) : iuiRound(value, digits));
+}
+
 const node = (tag: string, attributes: Attributes = {}, children: IuiSvgNode["children"] = []): IuiSvgNode => {
   const clean: Record<string, string> = {};
   for (const [name, value] of Object.entries(attributes)) {
-    if (value !== undefined) clean[name] = typeof value === "number" ? String(iuiRound(value, 4)) : value;
+    if (value !== undefined) clean[name] = typeof value === "number" ? short(value, 4) : value;
   }
   return { tag, attributes: clean, children };
 };
 
-const matrixText = (matrix: IuiMatrix) => `matrix(${matrix.map((value) => iuiRound(value, 6)).join(" ")})`;
+const matrixText = (matrix: IuiMatrix) => `matrix(${matrix.map((value) => short(value, 6)).join(" ")})`;
 
 export class IuiSvgSurface implements IuiSurface {
   #prefix: string;
@@ -40,6 +49,8 @@ export class IuiSvgSurface implements IuiSurface {
   #root: IuiSvgNode = node("g");
   #stack: { parent: IuiSvgNode; group: IuiSvgNode }[] = [];
   #current = this.#root;
+  /** Enlargement at every level, which decides how exact path data has to be. */
+  #zooms = [1];
 
   /** `prefix` keeps ids apart when a page holds several drawings. */
   constructor(prefix = "iui") {
@@ -54,11 +65,12 @@ export class IuiSvgSurface implements IuiSurface {
     const outer = node("g", attributes);
     const inner = matrix ? node("g", { transform: matrixText(matrix) }) : outer;
     if (clip) {
-      const shape = node("path", { d: clip.path.toString() || "M0 0", "clip-rule": clip.rule });
+      const shape = node("path", { d: this.#data(clip.path) || "M0 0", "clip-rule": clip.rule });
       inner.attributes["clip-path"] = this.#define(node("clipPath", {}, [shape]));
     }
     if (mask) {
       const cover = new IuiSvgSurface(`${this.#prefix}-m${this.#defs.size}`);
+      cover.#zooms = [this.#zooms[this.#zooms.length - 1]!];
       mask.draw(cover);
       const inverse = mask.mode.startsWith("inverse");
       const content = cover.#root.children;
@@ -79,6 +91,8 @@ export class IuiSvgSurface implements IuiSurface {
     }
     if (inner !== outer) outer.children.push(inner);
     this.#current.children.push(outer);
+    const [a, b, c, d] = matrix ?? [1, 0, 0, 1];
+    this.#zooms.push(this.#zooms[this.#zooms.length - 1]! * Math.max(Math.hypot(a, b), Math.hypot(c, d)));
     this.#stack.push({ parent: this.#current, group: inner });
     this.#current = inner;
   }
@@ -87,11 +101,17 @@ export class IuiSvgSurface implements IuiSurface {
     const frame = this.#stack.pop();
     if (!frame) throw new IuiError("invalid-state", "pop() without a matching push()");
     this.#current = frame.parent;
+    this.#zooms.pop();
+  }
+
+  #data(path: IuiPath): string {
+    const zoom = this.#zooms[this.#zooms.length - 1]!;
+    return path.toString(3 + Math.min(9, Math.max(0, Math.ceil(Math.log10(zoom || 1)))));
   }
 
   fill(path: IuiPath, paint: IuiPaint, rule: IuiFillRule = "nonzero"): void {
     if (path.isEmpty) return;
-    const attributes: Attributes = { d: path.toString(), ...this.#paint("fill", paint) };
+    const attributes: Attributes = { d: this.#data(path), ...this.#paint("fill", paint) };
     if (rule === "evenodd") attributes["fill-rule"] = rule;
     this.#current.children.push(node("path", attributes));
   }
@@ -100,7 +120,7 @@ export class IuiSvgSurface implements IuiSurface {
     if (path.isEmpty || !(stroke.width > 0)) return;
     const dash = (stroke.dash ?? []).map((length) => Math.max(0, length));
     const attributes: Attributes = {
-      d: path.toString(),
+      d: this.#data(path),
       fill: "none",
       ...this.#paint("stroke", stroke.paint),
       "stroke-width": stroke.width,
@@ -166,7 +186,8 @@ export class IuiSvgSurface implements IuiSurface {
     return `url(#${known.attributes.id})`;
   }
 
-  #paint(kind: "fill" | "stroke", paint: IuiPaint): Attributes {
+  #paint(kind: "fill" | "stroke", given: IuiPaint): Attributes {
+    const paint = iuiSettlePaint(given);
     if (typeof paint === "string") return colorAttributes(kind, `${kind}-opacity`, paint);
     const stops = iuiCleanStops(paint.stops).map(({ at, color }) =>
       node("stop", { offset: at, ...colorAttributes("stop-color", "stop-opacity", color) }),
@@ -180,7 +201,7 @@ export class IuiSvgSurface implements IuiSurface {
               gradientUnits: "userSpaceOnUse",
               cx: paint.center.x,
               cy: paint.center.y,
-              r: Math.max(0, paint.radius),
+              r: paint.radius,
               fx: paint.focus?.x,
               fy: paint.focus?.y,
             },
@@ -202,6 +223,7 @@ function colorAttributes(name: string, alphaName: string, color: string): Attrib
 /** Address of any image. Pixels and canvases are written into the drawing itself. */
 function imageAddress(source: IuiImageSource): string {
   if (typeof source === "string") return source;
+  if (iuiIsBlank(source)) return "";
   if ("data" in source && source.data instanceof Uint8ClampedArray) return iuiPngAddress({ width: source.width, height: source.height, data: source.data });
   if ("currentSrc" in source) return source.currentSrc || (source as HTMLImageElement).src;
   // Reading a canvas fails when it holds pictures from another site.
@@ -218,8 +240,11 @@ function isSafeImage(address: string): boolean {
   return scheme === "data" && /^\s*data:image\/(?:png|jpeg|gif|webp|avif|bmp)[;,]/i.test(address);
 }
 
+/** Characters that no XML file may contain, not even escaped. */
+const FORBIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
 const escape = (text: string) =>
-  text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  text.replace(FORBIDDEN, "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 export function iuiSvgToString({ tag, attributes, children }: IuiSvgNode): string {
   const text = Object.entries(attributes)
@@ -229,9 +254,14 @@ export function iuiSvgToString({ tag, attributes, children }: IuiSvgNode): strin
   return `<${tag}${text}>${children.map((child) => (typeof child === "string" ? escape(child) : iuiSvgToString(child))).join("")}</${tag}>`;
 }
 
-/** Brings a live element in line with a description, touching only what differs. */
+/** Brings a live element in line with a description, touching only what differs. Its own `style` belongs to the page. */
 export function iuiPatchSvg(element: Element, wanted: IuiSvgNode): void {
+  patch(element, wanted, true);
+}
+
+function patch(element: Element, wanted: IuiSvgNode, isRoot: boolean): void {
   for (const name of element.getAttributeNames()) {
+    if (isRoot && name === "style") continue;
     if (!(name in wanted.attributes) && !name.startsWith("data-") && name !== "class" && !name.startsWith("aria-")) {
       element.removeAttribute(name);
     }
@@ -252,7 +282,7 @@ export function iuiPatchSvg(element: Element, wanted: IuiSvgNode): void {
       target = element.ownerDocument.createElementNS("http://www.w3.org/2000/svg", child.tag);
       replaceAt(element, present, target);
     }
-    iuiPatchSvg(target as Element, child);
+    patch(target as Element, child, false);
   });
   while (element.childNodes.length > wanted.children.length) element.lastChild!.remove();
 }
