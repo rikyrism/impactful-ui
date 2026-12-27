@@ -6,3 +6,4 @@ export * from "./field.ts";
 export * from "./marks.ts";
 export * from "./steps.ts";
 export * from "./graph.ts";
+export * from "./expression.ts";
