@@ -3,7 +3,7 @@ import { IuiError } from "../core/errors.ts";
 import { iuiHash } from "../core/random.ts";
 import { type CssSheet, readCss } from "./css-reader.ts";
 import { readMarkup } from "./markup-reader.ts";
-import { type AuditFile, type AuditProject, IUI_AUDIT_RULES, type IuiAuditRule, type IuiSeverity } from "./rules.ts";
+import { type AuditFile, type AuditProject, IUI_AUDIT_RULES, type IuiAuditRule, type IuiSeverity, isDarkLook } from "./rules.ts";
 
 export interface IuiAuditSource {
   /** Path with forward slashes, relative to the project. */
@@ -99,41 +99,47 @@ interface InlineWaiver {
 function readInlineWaivers(text: string): InlineWaiver[] {
   if (!text.includes("iui-allow")) return [];
   return text.split("\n").flatMap((content, i) => {
-    const match = /iui-allow(-file)?\s+([\w-]+(?:\s*,\s*[\w-]+)*)\s*(?::\s*(.*?))?\s*(?:\*\/|-->|\}|$)/.exec(content);
-    return match ? [{ rules: match[2]!.split(/\s*,\s*/), line: i + 1, wholeFile: match[1] !== undefined, used: false, reason: match[3] ?? "" }] : [];
+    const match = /iui-allow(-file)?[ \t]+([\w-]+(?:[ \t]*,[ \t]*[\w-]+)*)/.exec(content);
+    if (!match) return [];
+    const [rest = ""] = content.slice(match.index + match[0].length).split(/\*\/|-->|\}/, 1);
+    const reason = rest.trimStart();
+    return [{ rules: match[2]!.split(",").map((rule) => rule.trim()), line: i + 1, wholeFile: match[1] !== undefined, used: false, reason: reason.startsWith(":") ? reason.slice(1).trim() : "" }];
   });
 }
 
 function parse({ path, text }: IuiAuditSource): AuditFile {
-  if (STYLES.test(path)) return { path, sheets: [readCss(text, { dialect: !path.endsWith(".css") })], elements: [], isPage: false };
-  const { elements, styles } = readMarkup(text, CODE.test(path));
+  if (STYLES.test(path)) return { path, sheets: [readCss(text, { dialect: !path.endsWith(".css") })], elements: [], components: [], isPage: false };
+  const { elements, components, styles } = readMarkup(text, CODE.test(path));
   const sheets = styles.map(({ css, line }) => readCss(css, { firstLine: line, dialect: true }));
   const attributes = elements.flatMap((element): CssSheet[] => {
     const style = element.attributes.get("style");
     return style ? [readCss(`[style] {${style}}`, { firstLine: element.line })] : [];
   });
-  return { path, sheets: [...sheets, ...attributes], elements, isPage: elements.some(({ tag }) => tag === "html" || tag === "body") };
+  return { path, sheets: [...sheets, ...attributes], elements, components, isPage: elements.some(({ tag }) => tag === "html" || tag === "body") };
 }
 
 function survey(files: readonly AuditFile[]): AuditProject {
-  const project: AuditProject = { light: new Map(), dark: new Map(), calmsEverything: false, labelled: new Set() };
+  const project: AuditProject = { light: new Map(), dark: new Map(), calmsEverything: false, calmed: new Set(), outlinesFocus: false, labelled: new Set() };
   const dark = new Map<string, string>();
-  for (const { sheets, elements } of files) {
+  for (const { sheets, elements, components } of files) {
     for (const rule of sheets.flatMap((sheet) => sheet.rules)) {
       const calm = rule.conditions.some((condition) => /prefers-reduced-motion:\s*reduce/.test(condition));
       if (calm && rule.selectors.some((selector) => /^\*/.test(selector)) && rule.declarations.some(({ prop }) => /^(?:animation|transition)/.test(prop))) project.calmsEverything = true;
+      if (rule.selectors.some((selector) => /^\*?:focus(?:-visible)?$/.test(selector)) && rule.declarations.some(({ prop, value }) => /^outline(?:-style)?$/.test(prop) && !/^(?:none|0(?:px)?)\b/.test(value))) project.outlinesFocus = true;
       const variables = rule.declarations.filter(({ prop }) => prop.startsWith("--"));
       if (variables.length === 0) continue;
+      if (calm) for (const { prop } of variables) project.calmed.add(prop);
       const isRoot = rule.selectors.some((selector) => /^(?::root|html|body|:host)/.test(selector));
-      const isDark = [...rule.conditions, ...rule.selectors].some((text) => /scheme:\s*dark|\bdark\b/.test(text) && !/not\([^)]*dark/.test(text));
+      // Only a switch for the whole page counts, not a dark footer or a dark card.
+      const isDark = isDarkLook(rule) && (isRoot || rule.selectors.some((selector) => !/[\s>+~]/.test(selector)));
       const plain = rule.conditions.every((condition) => /^@(?:layer|supports)/.test(condition)) && rule.selectors.some((selector) => /^(?::root|html|body|:host)$/.test(selector));
       for (const { prop, value } of variables) {
         if (isDark) dark.set(prop, dark.get(prop) ?? value);
         else if (isRoot && plain && !project.light.has(prop)) project.light.set(prop, value);
       }
     }
-    for (const { tag, attributes } of elements) {
-      if (tag !== "label" || !attributes.has("for")) continue;
+    for (const { tag, attributes, opaque } of [...elements, ...components]) {
+      if (!(opaque ? /label/i : /^label$/).test(tag) || !attributes.has("for")) continue;
       // A label that code connects could belong to any field.
       project.labelled.add(attributes.get("for") ?? "*");
     }

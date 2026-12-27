@@ -39,6 +39,12 @@ export function blankCssComments(source: string, lineComments: boolean): string 
       const end = stringEnd(source, i);
       result += source.slice(i, end);
       i = end;
+    } else if (char === "(" && /(?:^|[^\w-])url$/i.test(source.slice(Math.max(0, i - 4), i)) && !/^\(\s*["']/.test(source.slice(i, i + 20))) {
+      // An address without quotes may contain slashes and stars that start no comment.
+      const close = source.slice(i, i + 200_000).search(/[)\n]/);
+      const end = close < 0 ? i + 1 : i + close;
+      result += source.slice(i, end);
+      i = end;
     } else if (two === "/*") {
       const close = source.indexOf("*/", i + 2);
       const end = close < 0 ? source.length : close + 2;
@@ -88,6 +94,7 @@ export function splitOutside(text: string, separator: "," | " "): string[] {
 
 const DESCEND = /^@(media|supports|container|layer|scope|starting-style)\b/;
 const MOST_SELECTORS = 64;
+const DEEPEST = 100;
 
 /** Reads plain CSS and the parts of its dialects that look the same. Never fails. */
 export function readCss(source: string, options: { firstLine?: number; dialect?: boolean } = {}): CssSheet {
@@ -95,6 +102,7 @@ export function readCss(source: string, options: { firstLine?: number; dialect?:
   const sheet: CssSheet = { rules: [], keyframes: [] };
   const lines = lineFinder(text, options.firstLine ?? 1);
   let at = 0;
+  let depth = 0;
 
   const block = (selectors: string[], conditions: string[], frames: CssKeyframes | null, line: number): void => {
     let rule: CssRule | null = null;
@@ -135,7 +143,12 @@ export function readCss(source: string, options: { firstLine?: number; dialect?:
       } else if (char === "{") {
         const head = text.slice(from, at).trim();
         const headLine = lines(from + Math.max(0, text.slice(from, at).search(/\S/)));
+        if (depth >= DEEPEST) {
+          at = from = bracketEnd(text, at);
+          continue;
+        }
         at++;
+        depth++;
         const keyframes = /^@(?:-\w+-)?keyframes\s+["']?([^\s"'{]+)/.exec(head);
         if (keyframes) {
           const entry: CssKeyframes = { name: keyframes[1]!, line: headLine, conditions, declarations: [] };
@@ -148,6 +161,7 @@ export function readCss(source: string, options: { firstLine?: number; dialect?:
           if (selectors.length > 0) own().opaque = true;
           block([], conditions, null, headLine);
         } else block(nest(selectors, head), conditions, null, headLine);
+        depth--;
         from = at;
       } else at++;
     }

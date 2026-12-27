@@ -7,12 +7,14 @@ export interface MarkupElement {
   attributes: Map<string, string | null>;
   /** Attributes are also added by code, so a missing one may be there after all. */
   spread: boolean;
-  /** Plain text directly after the opening tag, up to the next tag. */
+  /** Plain text directly inside, without that of inner elements. */
   text: string;
-  /** The text continues with something worked out by code. */
+  /** Part of the text is worked out by code. */
   dynamicText: boolean;
   parent: MarkupElement | null;
   children: MarkupElement[];
+  /** A component or slot. What it turns into on the page is not known here. */
+  opaque: boolean;
 }
 
 export interface MarkupStyle {
@@ -21,7 +23,10 @@ export interface MarkupStyle {
 }
 
 export interface Markup {
+  /** Elements of the page. */
   elements: MarkupElement[];
+  /** Components and slots, which also appear among parents and children. */
+  components: MarkupElement[];
   styles: MarkupStyle[];
 }
 
@@ -41,18 +46,38 @@ export function readMarkup(source: string, code: boolean): Markup {
   const text = code ? blankCodeComments(source) : source.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\n]/g, " "));
   const lines = lineFinder(text, 1);
   const elements: MarkupElement[] = [];
+  const components: MarkupElement[] = [];
   const styles: MarkupStyle[] = [];
   const open: MarkupElement[] = [];
+  const effort = { left: 200_000 + text.length * 20 };
+  let lower: string | null = null;
+  const closed = new Set(Array.from(text.matchAll(/<\/([A-Za-z][\w.:-]*)/g), ([, name]) => name));
+  /** Adds the text up to the next tag to the element it stands in. */
+  const read = (from: number) => {
+    const holder = open[open.length - 1];
+    if (!holder) return;
+    const next = text.indexOf("<", from);
+    const inner = text.slice(from, next < 0 ? text.length : next);
+    holder.dynamicText ||= inner.includes("{");
+    // Code can continue from before the last tag, as in {when && <b/>}.
+    const words = inner.replace(/^[^{}]*\}/, " ").replace(/\{[^}]*\}?/g, " ");
+    holder.text = `${holder.text}${words}`.replace(/\s+/g, " ");
+  };
   for (let at = text.indexOf("<"); at >= 0; at = text.indexOf("<", at)) {
     const closing = /^<\/([a-zA-Z][\w.:-]*)\s*>/.exec(text.slice(at, at + 80));
     if (closing) {
       const index = open.findLastIndex((element) => element.tag === closing[1]!.toLowerCase());
       if (index >= 0) open.length = index;
       at += closing[0].length;
+      read(at);
       continue;
     }
     const opening = /^<([a-zA-Z][\w.:-]*)(?=[\s/>])/.exec(text.slice(at, at + 80));
-    if (!opening || (code && !KNOWN.has(opening[1]!))) {
+    const name = opening?.[1] ?? "";
+    const isKnown = KNOWN.has(code ? name : name.toLowerCase());
+    // In code only a component that is closed again, or that has no content, is told apart from a generic type.
+    const isComponent = !isKnown && (/^[A-Z]|[-.:]/.test(name) || name === "slot") && !(code && /[\w$)\]]/.test(text[at - 1] ?? ""));
+    if (!opening || (code && !isKnown && !isComponent)) {
       at++;
       continue;
     }
@@ -65,31 +90,29 @@ export function readMarkup(source: string, code: boolean): Markup {
       dynamicText: false,
       parent: open[open.length - 1] ?? null,
       children: [],
+      opaque: isComponent,
     };
-    const end = readAttributes(text, at + opening[0].length, element);
-    if (end < 0) {
+    const end = readAttributes(text, at + opening[0].length, element, effort);
+    if (end < 0 || (code && text[end - 2] !== "/" && (VOID.has(name) || (isComponent && !closed.has(name))))) {
       at++;
       continue;
     }
-    elements.push(element);
+    (isComponent ? components : elements).push(element);
     element.parent?.children.push(element);
     at = end;
     const selfClosed = text[end - 2] === "/";
     if (element.tag === "style" || element.tag === "script") {
-      const close = text.toLowerCase().indexOf(`</${element.tag}`, end);
+      const close = (lower ??= text.toLowerCase()).indexOf(`</${element.tag}`, end);
       const stop = close < 0 ? text.length : close;
       if (!selfClosed && element.tag === "style") styles.push({ css: text.slice(end, stop).replace(/^(\s*)\{`|`\}(\s*)$/g, "$1  $2"), line: lines(end) });
       if (!selfClosed && !(code && element.tag === "script")) at = stop;
       continue;
     }
-    const next = text.indexOf("<", end);
-    const inner = text.slice(end, next < 0 ? text.length : next);
-    element.dynamicText = /\{/.test(inner);
-    element.text = inner.replace(/\{[^}]*\}?/g, " ").replace(/\s+/g, " ").trim();
     if (!selfClosed && !VOID.has(element.tag)) open.push(element);
+    read(end);
   }
   if (code) {
-    for (const match of text.matchAll(/\b(?:css|styled(?:\.\w+|\([^)]*\))(?:<[^>`]*>)?|createGlobalStyle|keyframes)\s*`((?:[^`\\]|\\[\s\S])*)`/g)) {
+    for (const match of text.matchAll(/\b(?:css|styled(?:\.\w+|\([^()`]{0,200}\))(?:<[^<>`]{0,500}>)?|createGlobalStyle|keyframes)\s*`((?:[^`\\]|\\[\s\S])*)`/g)) {
       const start = match.index + match[0].length - match[1]!.length - 1;
       const own = /^(?:css|styled|keyframes)/.test(match[0]);
       // The component stands in for a selector, on the same line, so that line numbers hold.
@@ -97,12 +120,20 @@ export function readMarkup(source: string, code: boolean): Markup {
       styles.push({ css: body, line: lines(start) });
     }
   }
-  return { elements, styles };
+  return { elements, components, styles };
 }
 
 /** Returns the position after the tag, or -1 when this is no tag after all. */
-function readAttributes(text: string, start: number, element: MarkupElement): number {
+function readAttributes(text: string, start: number, element: MarkupElement, effort: { left: number }): number {
   let at = start;
+  /** Brackets that never close lead to the end of the file every time, which is only looked for so often. */
+  const skip = (from: number): number => {
+    if (effort.left < 0) return -1;
+    const end = bracketEnd(text, from);
+    if (end < text.length) return end;
+    effort.left -= end - from;
+    return -1;
+  };
   while (at < text.length) {
     const rest = /^[\s/]*/.exec(text.slice(at, at + 2000))![0].length;
     at += rest;
@@ -110,7 +141,8 @@ function readAttributes(text: string, start: number, element: MarkupElement): nu
     if (char === ">") return at + 1;
     if (char === "{") {
       element.spread = true;
-      at = bracketEnd(text, at);
+      at = skip(at);
+      if (at < 0) return -1;
       continue;
     }
     const name = /^[^\s=>/{}"'<]+/.exec(text.slice(at, at + 200))?.[0];
@@ -127,7 +159,8 @@ function readAttributes(text: string, start: number, element: MarkupElement): nu
         value = text.slice(at + 1, close);
         at = close + 1;
       } else if (quote === "{") {
-        const end = bracketEnd(text, at);
+        const end = skip(at);
+        if (end < 0) return -1;
         const inner = text.slice(at + 1, end - 1).trim();
         const literal = /^(["'`])([^"'`$]*)\1$/.exec(inner);
         value = literal ? literal[2]! : /^-?\d+(?:\.\d+)?$/.test(inner) ? inner : name === "style" || name === "className" || name === "class" ? inner : null;

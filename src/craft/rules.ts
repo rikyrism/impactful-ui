@@ -9,6 +9,8 @@ export interface AuditFile {
   path: string;
   sheets: CssSheet[];
   elements: MarkupElement[];
+  /** Components and slots, whose content is not known. */
+  components: MarkupElement[];
   /** A whole page rather than a part of one. */
   isPage: boolean;
 }
@@ -20,6 +22,10 @@ export interface AuditProject {
   dark: Map<string, string>;
   /** Some stylesheet calms all motion for people who ask for it. */
   calmsEverything: boolean;
+  /** Custom properties that change for people who ask for less motion. */
+  calmed: Set<string>;
+  /** Some file outlines whatever has the focus. */
+  outlinesFocus: boolean;
   /** Fields that a label points to. */
   labelled: Set<string>;
 }
@@ -72,8 +78,26 @@ const spread = ({ r, g, b }: IuiColor) => (Math.max(r, g, b) - Math.min(r, g, b)
 const last = (rule: CssRule, ...props: string[]): CssDeclaration | undefined => rule.declarations.findLast(({ prop }) => props.includes(prop));
 const rulesOf = (file: AuditFile) => file.sheets.flatMap((sheet) => sheet.rules);
 const inCalm = (conditions: readonly string[]) => conditions.some((condition) => /prefers-reduced-motion/.test(condition));
+/** Cuts a selector where one element ends and the next begins. */
+function compounds(selector: string): string[] {
+  const parts: string[] = [];
+  let [depth, from] = [0, 0];
+  for (let i = 0; i <= selector.length; i++) {
+    const char = selector[i] ?? " ";
+    if (char === "(" || char === "[") depth++;
+    else if ((char === ")" || char === "]") && depth > 0) depth--;
+    else if ((depth === 0 && /[\s>+~]/.test(char)) || i === selector.length) {
+      if (i > from) parts.push(selector.slice(from, i));
+      from = i + 1;
+    }
+  }
+  return parts;
+}
 /** The element a selector is about, without what stands before it. */
-const subject = (selector: string) => selector.split(/[\s>+~]+(?![^([]*[)\]])/).at(-1) ?? selector;
+const subject = (selector: string) => compounds(selector).at(-1) ?? selector;
+/** Whether a rule belongs to the dark look, judged by a word of its own such as `.dark` or `[data-theme=dark]`. */
+export const isDarkLook = ({ conditions, selectors }: CssRule): boolean =>
+  [...conditions, ...selectors].some((text) => /scheme:\s*dark|(?:^|[^\w-])(?:(?:theme|mode|is)-)?dark(?:-(?:theme|mode))?(?![\w-])/.test(text) && !/not\([^)]*dark/.test(text));
 const names = (selector: string) => subject(selector).replace(/:(?:not|is|where|has)\([^)]*\)/g, "");
 
 interface Shadow {
@@ -125,35 +149,55 @@ function readAnimations(rule: CssRule): Move[] {
 const TRAVEL = /^(?:transform|translate|scale|rotate|offset-distance|left|right|top|bottom|margin.*|background-position.*)$/;
 const LAYOUT = /^(?:width|height|min-width|min-height|max-width|max-height|top|left|right|bottom|margin(?:-.*)?|padding(?:-.*)?|border-width|font-size|line-height)$/;
 
-const transitionParts = (rule: CssRule): { prop: string; duration: number | null; line: number }[] =>
-  rule.declarations.flatMap(({ prop, value, line }) => {
-    if (prop === "transition") {
-      return splitOutside(value, ",").map((layer) => {
-        const parts = splitOutside(layer, " ");
-        const name = parts.find((part) => /^(?:all|--[\w-]+|[a-z][a-z-]*)$/.test(part) && !/^(?:ease.*|linear|step.*|none|allow-discrete|normal|inherit|initial)$/.test(part));
-        return { prop: name ?? (parts[0] === "none" ? "none" : "all"), duration: parts.map(milliseconds).find((time) => time !== null) ?? null, line };
-      });
-    }
-    return prop === "transition-property" ? splitOutside(value, ",").map((name) => ({ prop: name, duration: null, line })) : [];
+interface TransitionPart {
+  /** Empty when it cannot be known. */
+  prop: string;
+  duration: number | null;
+  line: number;
+}
+
+function transitionParts(rule: CssRule, vars: ReadonlyMap<string, string>): TransitionPart[] {
+  const known = (value: string) => {
+    const text = resolveVars(value, vars);
+    return text === null || /[$@]|#\{/.test(text) ? null : text;
+  };
+  const shared = known(last(rule, "transition-duration")?.value ?? "");
+  const time = shared ? milliseconds(splitOutside(shared, ",")[0] ?? "") : null;
+  return rule.declarations.flatMap(({ prop, value, line }): TransitionPart[] => {
+    if (prop !== "transition" && prop !== "transition-property") return [];
+    const text = known(value);
+    if (text === null) return [{ prop: "", duration: null, line }];
+    if (prop === "transition-property") return splitOutside(text, ",").map((name) => ({ prop: name, duration: time, line }));
+    return splitOutside(text, ",").map((layer) => {
+      const parts = splitOutside(layer, " ");
+      const name = parts.find((part) => /^(?:all|-{0,2}[a-z][\w-]*)$/i.test(part) && !/^(?:ease.*|linear|step.*|none|allow-discrete|normal|inherit|initial|unset|revert.*)$/.test(part));
+      const duration = parts.map(milliseconds).find((time) => time !== null) ?? time;
+      // Without a name everything moves, but only if it takes any time at all.
+      return { prop: name ?? (duration !== null && duration > 0 ? "all" : ""), duration, line };
+    });
   });
+}
 
 const classes = (element: MarkupElement) => (element.attributes.get("class") ?? "").split(/\s+/).filter(Boolean);
 const own = (element: MarkupElement, name: string) => element.attributes.has(name) || element.spread;
 const inline = (text: string) => (text.length > 60 ? `${text.slice(0, 57)}…` : text);
 
 /** Name that assistive technology would read. `null` when code decides. */
-function accessibleName(element: MarkupElement): string | null {
+function accessibleName(element: MarkupElement, depth = 0): string | null {
+  if (depth > 30) return null;
   for (const attribute of ["aria-label", "aria-labelledby", "title", "alt"]) {
     if (!element.attributes.has(attribute)) continue;
     const value = element.attributes.get(attribute)!;
     if (value === null) return null;
     if (value.trim() !== "") return value;
   }
-  if (element.spread || element.dynamicText || element.attributes.has("dangerouslysetinnerhtml") || element.attributes.has("v-html") || element.attributes.has("v-text")) return null;
+  // A picture only speaks through its title.
+  if (element.tag === "svg") return element.children.filter(({ tag }) => tag === "title").map(({ text, dynamicText }) => (dynamicText ? "?" : text)).join("");
+  if (element.opaque || element.spread || element.dynamicText || element.attributes.has("dangerouslysetinnerhtml") || element.attributes.has("v-html") || element.attributes.has("v-text")) return null;
   let name = element.text;
   for (const child of element.children) {
     if (child.attributes.get("aria-hidden") === "true") continue;
-    const inner = accessibleName(child);
+    const inner = accessibleName(child, depth + 1);
     if (inner === null) return null;
     name += inner;
   }
@@ -184,7 +228,7 @@ export const IUI_AUDIT_RULES: readonly IuiAuditRule[] = [
       const size = sizeText === undefined ? 16 : pixels(resolveVars(sizeText, project.light));
       const weight = { bold: 700, normal: 400 }[last(rule, "font-weight")?.value ?? ""] ?? (Number(last(rule, "font-weight")?.value) || 400);
       const needed = iuiNeededContrast(size ?? 24, weight);
-      const isDark = [...rule.conditions, ...rule.selectors].some((text) => /scheme:\s*dark|\bdark\b/.test(text));
+      const isDark = isDarkLook(rule);
       const usesVars = ink.value.includes("var(") && ground.value.includes("var(");
       const looks = isDark ? [project.dark] : usesVars && project.dark.size > 0 ? [project.light, project.dark] : [project.light];
       for (const vars of looks) {
@@ -204,7 +248,7 @@ export const IUI_AUDIT_RULES: readonly IuiAuditRule[] = [
     help: "Keep an outline on :focus-visible, for example 2px solid with an offset of 2px.",
     severity: "error",
     category: "quality",
-    check(file, _project, report) {
+    check(file, project, report) {
       const rules = rulesOf(file);
       const shows = (rule: CssRule) =>
         rule.opaque ||
@@ -220,8 +264,10 @@ export const IUI_AUDIT_RULES: readonly IuiAuditRule[] = [
         // Headings and regions only take focus from scripts, after a jump within the page.
         const exposed = rule.selectors.filter((selector) => !/:not\(:focus-visible\)|\[tabindex=["']?-1/.test(selector) && !/^(?:h[1-6]|main|section|article)\b/.test(subject(selector)));
         const bare = exposed.filter((selector) => /:focus/.test(selector) || /^(?:\*|a|button|input|select|textarea|:root|html|body)$/.test(subject(selector)) || /btn|button|input|link/i.test(subject(selector)));
-        const replaced = bare.filter((selector) => {
+        const replaced = project.outlinesFocus ? [] : bare.filter((selector) => {
           const stem = names(selector).replace(/:{1,2}[\w-]+/g, "");
+          const around = compounds(selector).slice(0, -1);
+          if (rules.some((other) => shows(other) && other.selectors.some((candidate) => candidate.includes(":focus-within") && around.includes(candidate.replace(/:focus-within/g, ""))))) return false;
           return !rules.some((other) => other !== rule && shows(other) && other.selectors.some((candidate) => /:focus/.test(candidate) && (names(candidate).replace(/:{1,2}[\w-]+/g, "") === stem || /^(?:\*|:where\()?:focus/.test(candidate) || candidate === ":focus-visible")));
         });
         if (replaced.length > 0) report(outline.line, inline(replaced[0]!));
@@ -230,7 +276,9 @@ export const IUI_AUDIT_RULES: readonly IuiAuditRule[] = [
         const list = classes(element);
         const removes = list.some((name) => /^(?:focus(?:-visible)?:)?outline-(?:none|hidden|0)$/.test(name));
         const replaces = list.some((name) => /^(?:group-)?(?:peer-)?focus(?:-visible|-within)?:(?!outline-(?:none|hidden|0)$)/.test(name));
-        if (removes && !replaces && !element.attributes.has("class-dynamic") && element.attributes.get("tabindex") !== "-1") report(element.line, `<${element.tag}> with ${list.find((name) => /outline-/.test(name))}`);
+        let isShownAround = false;
+        for (let up = element.parent; up && !isShownAround; up = up.parent) isShownAround = up.opaque || classes(up).some((name) => /^focus-within:/.test(name));
+        if (removes && !replaces && !isShownAround && !element.attributes.has("class-dynamic") && element.attributes.get("tabindex") !== "-1") report(element.line, `<${element.tag}> with ${list.find((name) => /outline-/.test(name))}`);
       }
     },
   },
@@ -248,7 +296,7 @@ export const IUI_AUDIT_RULES: readonly IuiAuditRule[] = [
       for (const rule of rules) {
         const moving = readAnimations(rule).find(({ name, infinite }) => frames.get(name)?.declarations.some(({ prop }) => TRAVEL.test(prop)) || (infinite && !frames.has(name)));
         const scroll = rule.declarations.find(({ prop, value }) => prop === "scroll-behavior" && value === "smooth");
-        const travel = transitionParts(rule).find(({ prop, duration }) => TRAVEL.test(prop) && (duration === null || duration > 200));
+        const travel = transitionParts(rule, project.light).find(({ prop, duration, line }) => TRAVEL.test(prop) && duration !== null && duration > 200 && !rule.declarations.some((entry) => entry.line === line && [...project.calmed].some((name) => entry.value.includes(name))));
         const line = moving ? last(rule, "animation", "animation-name")!.line : (scroll?.line ?? travel?.line);
         if (line === undefined) continue;
         report(line, moving ? `animation "${moving.name}"` : scroll ? "smooth scrolling" : `transition of ${travel!.prop}`);
@@ -317,7 +365,7 @@ export const IUI_AUDIT_RULES: readonly IuiAuditRule[] = [
       for (const rule of rules) {
         const reveals = rule.declarations.find(({ prop, value }) => (prop === "display" && value !== "none") || (prop === "visibility" && value === "visible") || (prop === "opacity" && value === "1"));
         if (!reveals || rule.selectors.some((selector) => /:focus/.test(selector))) continue;
-        const selector = rule.selectors.find((text) => /:hover[^,]*[\s>+~]/.test(text));
+        const selector = rule.selectors.find((text) => /[\s>+~]/.test(text.includes(":hover") ? text.slice(text.indexOf(":hover")) : ""));
         if (!selector) continue;
         const target = subject(selector);
         if (rules.some((other) => other.selectors.some((text) => /:focus/.test(text) && subject(text) === target))) continue;
@@ -353,9 +401,9 @@ export const IUI_AUDIT_RULES: readonly IuiAuditRule[] = [
     help: "Animate transform or opacity instead, or use iuiFlip for moves across the layout.",
     severity: "advisory",
     category: "quality",
-    check(file, _project, report) {
+    check(file, project, report) {
       for (const rule of rulesOf(file)) {
-        const part = transitionParts(rule).find(({ prop }) => LAYOUT.test(prop));
+        const part = transitionParts(rule, project.light).find(({ prop }) => LAYOUT.test(prop));
         if (part) report(part.line, `transition of ${part.prop}`);
       }
       for (const { name, declarations } of file.sheets.flatMap((sheet) => sheet.keyframes)) {
@@ -370,9 +418,9 @@ export const IUI_AUDIT_RULES: readonly IuiAuditRule[] = [
     help: "Name the properties that should change. Otherwise layout and theme changes animate too.",
     severity: "advisory",
     category: "quality",
-    check(file, _project, report) {
+    check(file, project, report) {
       for (const rule of rulesOf(file)) {
-        const part = transitionParts(rule).find(({ prop }) => prop === "all");
+        const part = transitionParts(rule, project.light).find(({ prop }) => prop === "all");
         if (part) report(part.line, inline(rule.selectors[0]!));
       }
       for (const element of file.elements) if (classes(element).includes("transition-all")) report(element.line, `<${element.tag}> with transition-all`);
@@ -384,9 +432,9 @@ export const IUI_AUDIT_RULES: readonly IuiAuditRule[] = [
     help: "Answer presses and hovers within 100 to 200ms.",
     severity: "advisory",
     category: "quality",
-    check: css((rule, report) => {
+    check: css((rule, report, project) => {
       if (!rule.selectors.some((selector) => /:hover|:active|^(?:button|a)$|btn|button/i.test(subject(selector)))) return;
-      const slow = transitionParts(rule).find(({ duration }) => duration !== null && duration > 500);
+      const slow = transitionParts(rule, project.light).find(({ duration }) => duration !== null && duration > 500);
       if (slow) report(slow.line, `${slow.duration}ms on ${inline(rule.selectors[0]!)}`);
     }),
   },
@@ -399,8 +447,8 @@ export const IUI_AUDIT_RULES: readonly IuiAuditRule[] = [
     check(file, _project, report) {
       for (const rule of rulesOf(file)) {
         const swing = rule.declarations.find(({ prop, value }) => {
-          const curve = /cubic-bezier\(\s*[^,]+,\s*(-?[\d.]+)\s*,\s*[^,]+,\s*(-?[\d.]+)\s*\)/.exec(value);
-          return /^(?:transition|animation)/.test(prop) && curve !== null && [curve[1], curve[2]].some((y) => Number(y) < -0.1 || Number(y) > 1.1);
+          const [, first = "", , second = ""] = /cubic-bezier\(([^()]*)\)/.exec(value)?.[1]?.split(",") ?? [];
+          return /^(?:transition|animation)/.test(prop) && [first, second].some((y) => y.trim() !== "" && (Number(y) < -0.1 || Number(y) > 1.1));
         });
         const named = readAnimations(rule).find(({ name }) => /bounce|elastic|wobble|jiggle|rubber/i.test(name));
         if (swing || named) report((swing ?? last(rule, "animation", "animation-name")!).line, named ? `animation "${named.name}"` : "curve leaves the range 0 to 1");
@@ -679,7 +727,8 @@ export const IUI_AUDIT_RULES: readonly IuiAuditRule[] = [
       if (!/^(?:input|select|textarea)$/.test(element.tag) || element.spread) return;
       if (/^(?:hidden|submit|button|reset|image)$/.test(element.attributes.get("type") ?? "")) return;
       if (["aria-label", "aria-labelledby", "title"].some((name) => element.attributes.has(name))) return;
-      for (let up = element.parent; up; up = up.parent) if (up.tag === "label") return;
+      // A component around it may well bring the label.
+      for (let up = element.parent; up; up = up.parent) if (up.tag === "label" || (up.opaque && /label|field|control/i.test(up.tag))) return;
       const id = element.attributes.get("id");
       if (id === null || (id && project.labelled.has(id)) || (id && project.labelled.has("*"))) return;
       report(element.line, element.attributes.has("placeholder") ? `<${element.tag}> with only a placeholder` : `<${element.tag}>`);
