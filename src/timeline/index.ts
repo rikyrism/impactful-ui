@@ -7,3 +7,6 @@ export * from "./timeline.ts";
 export * from "./sequence.ts";
 export * from "./scrubber.ts";
 export * from "./inspect.ts";
+export * from "./along.ts";
+export * from "./accent.ts";
+export * from "./native.ts";

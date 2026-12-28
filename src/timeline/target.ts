@@ -130,6 +130,12 @@ function composeTransform({ parts, base }: TransformState): string {
 /** Path data is an attribute: as a style it would need another notation. */
 const isStyle = (element: StyledElement, key: string) => key.startsWith("--") || (key !== "d" && key in element.style);
 
+/** Name of the style that shows an animated property, or `null` when it is no style of this element. */
+export function iuiStyleOf(target: object, key: string): string | null {
+  if (!isElement(target)) return null;
+  return TRANSFORM_PARTS.has(key) ? "transform" : isStyle(target, key) ? dashed(key) : null;
+}
+
 const elementAdapter: IuiTargetAdapter<StyledElement> = {
   accepts: (target): target is StyledElement => isElement(target),
 
