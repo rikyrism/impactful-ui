@@ -4,6 +4,7 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import * as iui from "../src/index.ts";
+import { pageStart } from "./page-start.ts";
 
 type Flags = Record<string, string | undefined>;
 /** What a command gives back: text for people and the same facts as data. */
@@ -457,6 +458,24 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
           if (isRow) lines.push(await save(`${out}/${name}.css`, iui.iuiSpriteCss(name, packed, (frames.length * 1000) / options.fps, `${name}.png`)));
           else lines.push(await save(`${out}/${name}.json`, JSON.stringify(packed.sprites)));
           return { text: lines.join("\n") + skippedNote(skipped) };
+        },
+      },
+    },
+  },
+  page: {
+    about: "A first web page to build on",
+    actions: {
+      start: {
+        usage: "page start --out folder [--name text] [--accent colour]",
+        about: "Write a small page with theme, layout and motion",
+        flags: ["out", "name", "accent"],
+        async run(_words, flags) {
+          const out = flags.out ?? fail("--out is missing");
+          const files = pageStart({ name: flags.name?.trim() || "Your project", accent: flags.accent ?? "#0f766e" });
+          for (const file of Object.keys(files)) if (await stat(`${out}/${file}`).catch(() => null)) fail(`${out}/${file} exists already; choose another folder`);
+          const lines: string[] = [];
+          for (const [file, content] of Object.entries(files)) lines.push(await save(`${out}/${file}`, content));
+          return { text: [...lines, "", "Next, in that folder:", "  npm install github:rikyrism/impactful-ui", "  npm install --save-dev vite", "  npx vite"].join("\n"), data: Object.keys(files) };
         },
       },
     },

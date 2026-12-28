@@ -19,7 +19,7 @@ if (field("name") !== "impactful-ui" || !/^[a-z\d-]{1,64}$/.test(field("name")))
 if (field("description").length < 40 || field("description").length > 1024) report("SKILL.md", "description must have 40 to 1024 characters");
 if (skill.split("\n").length > 500) report("SKILL.md", "is longer than 500 lines; move details to references");
 
-const COMMAND_FILES = ["physics", "timeline", "scene2d", "spatial3d", "vector", "math-anim", "export", "craft", "audit"];
+const COMMAND_FILES = ["page", "physics", "timeline", "scene2d", "spatial3d", "vector", "math-anim", "export", "craft", "audit"];
 const REFERENCES = ["architecture", "motion-principles", "ui-craft-checklist", "rendering-budget", "deterministic-export", "api-cheatsheet"];
 const documents = ["SKILL.md", "README.md", "CONTRIBUTING.md", ...COMMAND_FILES.map((name) => `commands/${name}.md`), ...REFERENCES.map((name) => `references/${name}.md`)];
 for (const name of COMMAND_FILES) {

@@ -1,6 +1,6 @@
 ---
 name: impactful-ui
-description: Build, animate, export and audit web interfaces. Use for springs, easing, timelines, scroll and layout motion, canvas or SVG scenes, 3D in space, vector clips, math plots and animations, GIF, PNG or sprite export, colour themes, contrast, and reviews of CSS, HTML, JSX, Vue or Svelte for accessibility and generic looks. Not for backend work or video editing.
+description: Build, animate, export and audit web interfaces. Use for landing pages and websites, springs, easing, timelines, scroll and layout motion, canvas or SVG scenes, 3D in space, vector clips, math plots and animations, GIF, PNG or sprite export, colour themes, contrast, and reviews of CSS, HTML, JSX, Vue or Svelte for accessibility and generic looks. Not for backend work or video editing.
 license: MIT
 ---
 
@@ -35,6 +35,7 @@ Read only the file in the matching row. If several match, start with the first.
 
 | The task is about | Read |
 | --- | --- |
+| Building a website, landing page or new screen | [commands/page.md](commands/page.md) |
 | Reviewing existing styles, pages or components | [commands/audit.md](commands/audit.md) |
 | Colours, theme, type, spacing, states, copy | [commands/craft.md](commands/craft.md) |
 | GIF, PNG frames, sprite sheets | [commands/export.md](commands/export.md) |
