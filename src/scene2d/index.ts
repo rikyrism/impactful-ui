@@ -10,3 +10,7 @@ export * from "./path-text.ts";
 export * from "./pointer.ts";
 export * from "./stage.ts";
 export * from "./clip-node.ts";
+export * from "./pan-zoom.ts";
+export * from "./transform-frame.ts";
+export * from "./scene-change.ts";
+export { iuiDescribedNodes } from "./access.ts";
