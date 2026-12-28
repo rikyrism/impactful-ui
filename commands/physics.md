@@ -1,3 +1,9 @@
+---
+description: Tune springs, throws and dragging, or get a CSS easing
+argument-hint: "[element or feel]"
+disable-model-invocation: true
+---
+
 # physics
 
 Movement that comes from forces: springs, coasting, limits. For several things in order, see [timeline](timeline.md).
@@ -55,3 +61,7 @@ Dragging alone shuts out keyboards. Always offer buttons or keys that do the sam
 - Bounce on dialogs, forms or data. It reads as a toy.
 - Velocity is in units per second, time in milliseconds.
 - A spring started anew on every pointer move. Call `track(value, velocity)` while held and `release()` afterwards.
+
+---
+
+The rules that always hold, and how to run the tool, are in [SKILL.md](../SKILL.md). Installed as a plugin, this folder is `${CLAUDE_PLUGIN_ROOT}/commands`.

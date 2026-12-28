@@ -1,3 +1,9 @@
+---
+description: Draw and animate a scene on canvas or as SVG
+argument-hint: "[what to draw]"
+disable-model-invocation: true
+---
+
 # scene2d
 
 Drawn scenes that look the same on canvas, in SVG and as pixels without a browser.
@@ -51,3 +57,7 @@ Nodes: `IuiGroup`, `IuiRect`, `IuiEllipse`, `IuiArc`, `IuiStar`, `IuiLine`, `Iui
 - A stage without `label`. Nobody can guess what a canvas shows.
 - Important text or controls that exist only inside a canvas.
 - Text in files rendered without a browser. The software renderer has no fonts and tells you what it left out. Use paths there.
+
+---
+
+The rules that always hold, and how to run the tool, are in [SKILL.md](../SKILL.md). Installed as a plugin, this folder is `${CLAUDE_PLUGIN_ROOT}/commands`.

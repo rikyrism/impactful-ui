@@ -1,3 +1,9 @@
+---
+description: Turn a scene into a GIF, PNG frames or a sprite sheet
+argument-hint: "[scene or idea]"
+disable-model-invocation: true
+---
+
 # export
 
 Turns a scene module into files. The same input gives the same bytes on every machine. See [scene2d](scene2d.md) for what a scene module looks like.
@@ -48,3 +54,7 @@ Pass `signal` to cancel and `onProgress` to show how far it is.
 - Open the first, middle and last frame and look at them.
 - For loops, run `timeline check` with `--loop yes`.
 - Report what the command says was not drawn. Text and pictures from the web need a browser: pass `capture` there.
+
+---
+
+The rules that always hold, and how to run the tool, are in [SKILL.md](../SKILL.md). Installed as a plugin, this folder is `${CLAUDE_PLUGIN_ROOT}/commands`.

@@ -1,3 +1,9 @@
+---
+description: Place things in 3D space with cameras, solids and layouts
+argument-hint: "[what to build]"
+disable-model-invocation: true
+---
+
 # spatial3d
 
 Depth for a purpose: showing an object from several sides, or placing items around the viewer.
@@ -55,3 +61,7 @@ cards.forEach((card, i) => space.attach(card, new IuiSpaceNode(layout(i, cards.l
 - Endless turning next to text. Stop it for less motion, and give any loop longer than five seconds a pause button.
 - `IuiSpaceView` for solids that cross. It sorts whole faces. Use `IuiWebglSpace`.
 - Starting WebGL far below the fold. Wrap it in `iuiWhenVisible`.
+
+---
+
+The rules that always hold, and how to run the tool, are in [SKILL.md](../SKILL.md). Installed as a plugin, this folder is `${CLAUDE_PLUGIN_ROOT}/commands`.

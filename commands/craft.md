@@ -1,3 +1,9 @@
+---
+description: Make a readable theme, and check type, spacing, states and copy
+argument-hint: "[colour, page or component]"
+disable-model-invocation: true
+---
+
 # craft
 
 Colours, type, spacing, states and copy. Work through [the checklist](../references/ui-craft-checklist.md) before calling a screen done.
@@ -51,3 +57,7 @@ iuiMotionGuard.choice = "reduce"; // what a switch on the page would set
 - Cards inside cards, one gap everywhere, a gradient because the space looked empty.
 - Placeholders in place of labels, colour as the only sign, focus rings removed.
 - Invented numbers, customers or quotes. Mark samples as samples.
+
+---
+
+The rules that always hold, and how to run the tool, are in [SKILL.md](../SKILL.md). Installed as a plugin, this folder is `${CLAUDE_PLUGIN_ROOT}/commands`.

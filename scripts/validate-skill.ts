@@ -36,8 +36,11 @@ for (const [where, name] of [["plugin.json", plugin.name], ["marketplace.json", 
   if (name !== field("name")) report(where, `is named ${name}, not ${field("name")}`);
 }
 if (plugin.skills !== "./" || market.plugins[0]?.source !== "./") report("plugin.json", "must lead to the skill in the root folder");
-// The guides belong to the skill. Without this entry each of them would become a command of its own.
-if (JSON.stringify(plugin.commands) !== "[]") report("plugin.json", "must keep commands empty");
+// In the menu of an agent each guide stands with one line about what it is for.
+for (const name of COMMAND_FILES) {
+  const line = /^---\ndescription: (.+)\n/.exec(read(`commands/${name}.md`))?.[1] ?? "";
+  if (line.length < 20 || line.length > 80) report(`commands/${name}.md`, "needs a description of 20 to 80 characters");
+}
 for (const [, path = ""] of read("agents/openai.yaml").matchAll(/"(\.\/[^"]+)"/g)) if (!existsSync(path)) report("agents/openai.yaml", `points to ${path}, which does not exist`);
 
 const exported = new Set<string>();

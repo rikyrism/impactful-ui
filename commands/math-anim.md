@@ -1,3 +1,9 @@
+---
+description: Plot functions and animate graphs, formulas and algebra
+argument-hint: "[function or idea]"
+disable-model-invocation: true
+---
+
 # math-anim
 
 Plots, graphs and formulas that move in step with an explanation.
@@ -48,3 +54,7 @@ Also here: `iuiDerivative`, `iuiIntegrate`, `iuiTangentLine`, `iuiAreaBars`, `iu
 
 - Two new ideas in one movement. Show one, hold still, then show the next.
 - An area below the curve without a base line at zero.
+
+---
+
+The rules that always hold, and how to run the tool, are in [SKILL.md](../SKILL.md). Installed as a plugin, this folder is `${CLAUDE_PLUGIN_ROOT}/commands`.

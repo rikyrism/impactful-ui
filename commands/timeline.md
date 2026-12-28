@@ -1,3 +1,9 @@
+---
+description: Put motion in order: sequences, stagger, scroll and layout moves
+argument-hint: "[page or component]"
+disable-model-invocation: true
+---
+
 # timeline
 
 Several movements in one order, on a clock that can be played, reversed, scrubbed and rendered.
@@ -71,3 +77,7 @@ await iuiExpand(document.querySelector<HTMLElement>(".details")!, true);
 - The same entrance on every section. One focal moment per view is enough.
 - Hiding content in CSS and showing it by script. If the script fails, the page stays empty. Use `.from()`.
 - A stagger that grows with the list. Give it a `limit`.
+
+---
+
+The rules that always hold, and how to run the tool, are in [SKILL.md](../SKILL.md). Installed as a plugin, this folder is `${CLAUDE_PLUGIN_ROOT}/commands`.

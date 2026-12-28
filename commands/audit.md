@@ -1,3 +1,9 @@
+---
+description: Check CSS, HTML and components for accessibility, motion and generic looks
+argument-hint: "[files or folder]"
+disable-model-invocation: true
+---
+
 # audit
 
 Finds problems in CSS, SCSS, HTML, JSX, TSX, Vue, Svelte and Astro files. Read only: it changes nothing.
@@ -60,3 +66,7 @@ import { iuiAudit, iuiFormatAudit } from "impactful-ui";
 const report = iuiAudit([{ path: "a.css", text: ".a { color: #aaa; background: #fff }" }]);
 console.log(iuiFormatAudit(report));
 ```
+
+---
+
+The rules that always hold, and how to run the tool, are in [SKILL.md](../SKILL.md). Installed as a plugin, this folder is `${CLAUDE_PLUGIN_ROOT}/commands`.

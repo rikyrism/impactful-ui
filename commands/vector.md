@@ -1,3 +1,9 @@
+---
+description: Measure, trim and morph SVG paths, or play JSON clips
+argument-hint: "[path or file]"
+disable-model-invocation: true
+---
+
 # vector
 
 Paths: measuring, trimming, following, morphing. And vector clips stored as JSON.
@@ -50,3 +56,7 @@ Scripts inside clip files are never run. Effects, 3D layers, text along a path a
 
 - Morphing between unrelated drawings. The middle is a blob. A quick cross-fade is clearer.
 - A clip for something four lines of a timeline can do.
+
+---
+
+The rules that always hold, and how to run the tool, are in [SKILL.md](../SKILL.md). Installed as a plugin, this folder is `${CLAUDE_PLUGIN_ROOT}/commands`.
