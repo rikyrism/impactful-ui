@@ -2,13 +2,21 @@ import { type IuiColor, iuiFormatColor, iuiFromLinear, iuiParseColor, iuiToLinea
 import type { IuiBox, IuiPoint } from "../core/matrix.ts";
 import { iuiDefineProps } from "../core/props.ts";
 import { IuiNode, type IuiNodeOptions } from "../scene2d/node.ts";
+import { iuiParseFilter } from "../scene2d/filter.ts";
+import type { IuiPointerEvents } from "../scene2d/pointer.ts";
 import { type IuiSurface, iuiWithGroup } from "../scene2d/surface.ts";
 import { IuiPath, IuiPathBuilder } from "../vector/path.ts";
-import { iuiRectPath } from "../vector/shapes.ts";
+import { iuiEllipsePath, iuiRectPath } from "../vector/shapes.ts";
 import { IuiCamera } from "./camera.ts";
 import { iuiMatrix4Apply, iuiMatrix4Multiply } from "./matrix4.ts";
 import { IuiMesh, IuiSpaceGroup, IuiSpaceLine, type IuiSpaceNode, IuiSprite } from "./node.ts";
-import { type IuiVec3, iuiVec3Cross, iuiVec3Dot, iuiVec3Lerp, iuiVec3Normalize, iuiVec3Subtract } from "./vector3.ts";
+import { IuiParticles, particleColor } from "./particles.ts";
+import { type IuiSpaceHit, iuiPickSpace, spriteSize } from "./pick.ts";
+import { SpacePointer } from "./space-pointer.ts";
+import { IuiSwarm } from "./swarm.ts";
+import { type TexturedCorner, hasClearParts, paintTexture, patchesOf, widen } from "./texture.ts";
+import { cutIntoTriangles, determinant, faceNormal } from "./triangles.ts";
+import { type IuiVec3, iuiVec3Dot, iuiVec3Lerp, iuiVec3Normalize } from "./vector3.ts";
 
 /** Brightness of a face: `ambient` everywhere plus the rest by its angle to the light. */
 export function iuiShade(normal: IuiVec3, light: IuiVec3, ambient: number): number {
@@ -52,7 +60,6 @@ interface Piece {
   layer: number;
   depth: number;
   node: IuiSpaceNode;
-  outline: IuiPath | null;
   draw(surface: IuiSurface): void;
 }
 
@@ -85,6 +92,7 @@ export class IuiSpaceView extends IuiNode {
   declare ambient: number;
   readonly camera: IuiCamera;
   readonly world: IuiSpaceGroup;
+  readonly #pointer: SpacePointer;
 
   constructor(options: IuiSpaceViewOptions = {}) {
     super();
@@ -97,6 +105,7 @@ export class IuiSpaceView extends IuiNode {
         notify();
       }
     })();
+    this.#pointer = new SpacePointer(this.world, camera, true);
     this.assign(rest);
     this.world.add(...children);
   }
@@ -113,11 +122,22 @@ export class IuiSpaceView extends IuiNode {
     return this.pickNode(point) !== null;
   }
 
-  /** Mesh seen at a position in this view. */
-  pickNode({ x, y }: IuiPoint): IuiSpaceNode | null {
+  /** Solid or sprite seen at a position in this view. */
+  pickNode(point: IuiPoint): IuiSpaceNode | null {
+    return this.pickSpot(point)?.node ?? null;
+  }
+
+  /** The same with everything known about the place: point in space, face, member of a swarm and more. */
+  pickSpot({ x, y }: IuiPoint): IuiSpaceHit | null {
     if (x < 0 || y < 0 || x > this.width || y > this.height) return null;
-    const at = { x: x - this.width / 2, y: y - this.height / 2 };
-    return this.#pieces().findLast((piece) => piece.outline?.contains(at))?.node ?? null;
+    return iuiPickSpace(this.world, this.camera, { x: x - this.width / 2, y: y - this.height / 2 });
+  }
+
+  override emit<K extends keyof IuiPointerEvents>(type: K, event: IuiPointerEvents[K]): void {
+    super.emit(type, event);
+    if (event.stopped || (type !== "move" && type !== "down" && type !== "up" && type !== "leave" && type !== "cancel")) return;
+    const at = this.toLocal(event);
+    if (at) this.#pointer.handle(type, { x: at.x - this.width / 2, y: at.y - this.height / 2 }, event.input.source);
   }
 
   protected paint(surface: IuiSurface): void {
@@ -137,7 +157,23 @@ export class IuiSpaceView extends IuiNode {
     const pieces: Piece[] = [];
     this.world.walk((node, world, opacity, layer) => {
       const seen = iuiMatrix4Multiply(viewMatrix, world);
-      if (node instanceof IuiMesh) this.#mesh(node, world, seen, { opacity, layer, near, light, ambient }, pieces);
+      if (node instanceof IuiSwarm) {
+        for (const member of node.members) {
+          const look = { opacity: opacity * member.opacity, layer, near, light, ambient, fill: member.fill ?? node.fill };
+          if (look.opacity > 0) this.#mesh(node, iuiMatrix4Multiply(world, member.matrix), iuiMatrix4Multiply(seen, member.matrix), look, pieces);
+        }
+      } else if (node instanceof IuiMesh) this.#mesh(node, world, seen, { opacity, layer, near, light, ambient, fill: node.fill }, pieces);
+      else if (node instanceof IuiParticles) {
+        const grow = Math.cbrt(Math.abs(determinant(world)));
+        for (const particle of node.particles) {
+          const spot = camera.projectSeen(iuiMatrix4Apply(seen, particle));
+          const radius = spot ? (particle.size * grow * spot.scale) / 2 : 0;
+          if (!spot || !(radius > 0.05)) continue;
+          const color = particleColor(particle.color);
+          const paint = iuiFormatColor({ ...color, a: color.a * particle.opacity * opacity });
+          pieces.push({ layer, depth: spot.depth, node, draw: (surface) => surface.fill(iuiEllipsePath(spot.x, spot.y, radius), paint) });
+        }
+      }
       else if (node instanceof IuiSpaceLine) {
         const { stroke: paint, strokeWidth: width } = node;
         const points = node.points.map((point) => iuiMatrix4Apply(seen, point));
@@ -147,17 +183,15 @@ export class IuiSpaceView extends IuiNode {
           const line = polygon(part.map((point) => camera.projectSeen(point)!), false);
           const draw = (surface: IuiSurface) => surface.stroke(line, { paint, width, cap: "round" });
           const depth = -(part[0]!.z + part[1]!.z) / 2;
-          pieces.push({ layer, depth, node, outline: null, draw: opacity < 1 ? faded(draw, opacity) : draw });
+          pieces.push({ layer, depth, node, draw: opacity < 1 ? faded(draw, opacity) : draw });
         }
       } else if (node instanceof IuiSprite) {
         const spot = camera.projectSeen(iuiMatrix4Apply(seen, { x: 0, y: 0, z: 0 }));
         if (!spot) return;
-        const [o, unit] = [{ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }].map((point) => iuiMatrix4Apply(world, point)) as [IuiVec3, IuiVec3];
-        const stretch = Math.hypot(unit.x - o.x, unit.y - o.y, unit.z - o.z) * Math.sign(node.scaleX);
-        const size = (node.sized ? spot.scale : 1) * stretch;
+        const size = spriteSize(node, world, spot.scale);
         const draw = (surface: IuiSurface) =>
           iuiWithGroup(surface, { matrix: [size, 0, 0, size, spot.x, spot.y], opacity, isolate: true }, () => node.content.draw(surface));
-        pieces.push({ layer, depth: spot.depth, node, outline: null, draw });
+        pieces.push({ layer, depth: spot.depth, node, draw });
       }
     });
     // Sorting keeps the order of equal entries, so pieces at the same depth never flicker.
@@ -168,16 +202,16 @@ export class IuiSpaceView extends IuiNode {
     node: IuiMesh,
     world: readonly number[],
     seen: readonly number[],
-    look: { opacity: number; layer: number; near: number; light: IuiVec3; ambient: number },
+    look: { opacity: number; layer: number; near: number; light: IuiVec3; ambient: number; fill: string | null },
     pieces: Piece[],
   ): void {
-    const { geometry, fill, stroke, strokeWidth, lit } = node;
-    const { opacity, layer, near, light, ambient } = look;
+    const { geometry, stroke, strokeWidth, lit, texture } = node;
+    const { opacity, layer, near, light, ambient, fill } = look;
     const placed = geometry.points.map((point) => iuiMatrix4Apply(world, point));
     const viewed = geometry.points.map((point) => iuiMatrix4Apply(seen, point));
     // A mirrored placement turns faces inside out.
     const mirrored = determinant(world) < 0 ? -1 : 1;
-    for (const face of geometry.faces) {
+    for (const [index, face] of geometry.faces.entries()) {
       const corners = clipNear(face.map((i) => viewed[i]!), near, true);
       if (corners.length < 3) continue;
       const flat = corners.map((corner) => this.camera.projectSeen(corner)!);
@@ -190,21 +224,43 @@ export class IuiSpaceView extends IuiNode {
       if (Math.abs(turning) < 1e-9 || (geometry.solid && !facing)) continue;
       const outline = polygon(flat, true);
       const depth = corners.reduce((sum, corner) => sum - corner.z, 0) / corners.length;
+      const spots = texture ? geometry.spots?.[index] : undefined;
       let paint = fill;
-      if (fill && lit) {
+      let brightness = 1;
+      if (lit && (fill || spots)) {
         const normal = faceNormal(face.map((i) => placed[i]!), mirrored * (facing ? 1 : -1));
-        paint = shaded(fill, iuiShade(normal, light, ambient));
+        brightness = iuiShade(normal, light, ambient);
       }
       const opaque = opacity >= 1 && (!fill || parsed(fill).a >= 1);
+      // Below a texture, an opaque fill gets its shade together with the picture.
+      const shadeLater = spots !== undefined && opaque;
+      if (fill && lit && !shadeLater) paint = shaded(fill, brightness);
       const draw = (surface: IuiSurface) => {
         if (paint) {
-          surface.fill(outline, paint);
+          // Below a picture without clear parts, the fill must not peek out along the rim.
+          surface.fill(texture && spots && opaque && flat.length <= 4 && !hasClearParts(texture) ? widen(flat, -0.5) : outline, paint);
           // Covers the hairline that smooth edges leave between neighbouring faces.
-          if (!stroke && opaque) surface.stroke(outline, { paint, width: 0.6, join: "round" });
+          if (!stroke && opaque && !spots) surface.stroke(outline, { paint, width: 0.6, join: "round" });
+        }
+        if (texture && spots) {
+          const seenCorners = face.map((i, k): TexturedCorner => ({ at: viewed[i]!, spot: spots[k]! }));
+          const flatCorners = face.map((i) => geometry.points[i]!);
+          const patches = patchesOf(cutIntoTriangles(flatCorners, faceNormal(flatCorners, 1)).map((triangle) => triangle.map((i) => seenCorners[i]!)), this.camera);
+          // Light works on linear values. This is what remains of it for colours as they are written.
+          // Reaches into its neighbours for the same reason, which is safe as long as nothing has dents.
+          const area = opaque && flat.length <= 4 ? widen(flat, 0.4) : outline;
+          const share = Math.min(1, brightness) ** (1 / 2.2);
+          if (share > 0.996) paintTexture(surface, texture, patches, area);
+          else if (opaque && fill) {
+            paintTexture(surface, texture, patches, area);
+            surface.fill(area, `rgb(0 0 0 / ${1 - share})`);
+          } else {
+            iuiWithGroup(surface, { filters: iuiParseFilter(`brightness(${share})`) }, () => paintTexture(surface, texture, patches, area));
+          }
         }
         if (stroke && strokeWidth > 0) surface.stroke(outline, { paint: stroke, width: strokeWidth, join: "round" });
       };
-      pieces.push({ layer, depth, node, outline, draw: opacity < 1 ? faded(draw, opacity) : draw });
+      pieces.push({ layer, depth, node, draw: opacity < 1 ? faded(draw, opacity) : draw });
     }
   }
 }
@@ -219,24 +275,3 @@ const faded =
   (draw: (surface: IuiSurface) => void, opacity: number) =>
   (surface: IuiSurface): void =>
     iuiWithGroup(surface, { opacity, isolate: true }, () => draw(surface));
-
-/** Works for any flat polygon, even if some corners lie on one line. */
-export function faceNormal(corners: readonly IuiVec3[], sign: number): IuiVec3 {
-  let sum = { x: 0, y: 0, z: 0 };
-  for (let i = 1; i < corners.length - 1; i++) {
-    const { x, y, z } = iuiVec3Cross(iuiVec3Subtract(corners[i]!, corners[0]!), iuiVec3Subtract(corners[i + 1]!, corners[0]!));
-    sum = { x: sum.x + x * sign, y: sum.y + y * sign, z: sum.z + z * sign };
-  }
-  return iuiVec3Normalize(sum);
-}
-
-/** Turns face directions correctly even when a placement stretches or mirrors. Three columns. */
-export function normalMatrix(m: readonly number[]): number[] {
-  const column = (i: number) => ({ x: m[i * 4]!, y: m[i * 4 + 1]!, z: m[i * 4 + 2]! });
-  const [a, b, c] = [column(0), column(1), column(2)];
-  const sign = determinant(m) < 0 ? -1 : 1;
-  return [iuiVec3Cross(b, c), iuiVec3Cross(c, a), iuiVec3Cross(a, b)].flatMap(({ x, y, z }) => [x * sign, y * sign, z * sign]);
-}
-
-export const determinant = (m: readonly number[]): number =>
-  m[0]! * (m[5]! * m[10]! - m[6]! * m[9]!) - m[4]! * (m[1]! * m[10]! - m[2]! * m[9]!) + m[8]! * (m[1]! * m[6]! - m[2]! * m[5]!);

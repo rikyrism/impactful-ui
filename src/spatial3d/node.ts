@@ -1,9 +1,12 @@
 import { IuiError } from "../core/errors.ts";
+import { IuiEmitter } from "../core/events.ts";
 import { type IuiImpact, type IuiReactive, IUI_VALUES, iuiAssignProps, iuiDefineProps } from "../core/props.ts";
 import { IuiGroup, type IuiNode } from "../scene2d/node.ts";
+import type { IuiImageSource } from "../scene2d/surface.ts";
 import type { IuiGeometry } from "./geometry.ts";
 import { IUI_IDENTITY4, type IuiMatrix4, iuiMatrix4Compose, iuiMatrix4Multiply } from "./matrix4.ts";
 import { type IuiQuat, iuiQuatFromAngles } from "./quaternion.ts";
+import type { IuiSpaceEvents } from "./space-pointer.ts";
 import type { IuiVec3 } from "./vector3.ts";
 
 export interface IuiSpaceNodeOptions {
@@ -46,6 +49,7 @@ export class IuiSpaceNode implements IuiReactive {
   readonly [IUI_VALUES]: Record<string, unknown> = {};
   #parent: IuiSpaceGroup | null = null;
   #matrix: IuiMatrix4 | null = null;
+  #events: IuiEmitter<IuiSpaceEvents> | null = null;
 
   constructor(options: IuiSpaceNodeOptions = {}) {
     if (new.target === IuiSpaceNode) this.assign(options);
@@ -87,6 +91,25 @@ export class IuiSpaceNode implements IuiReactive {
   changed(impact: IuiImpact = "shape"): void {
     if (impact === "place") this.#matrix = null;
     for (let node: IuiSpaceNode | null = this; node; node = node.#parent) node.onDescendantChange();
+  }
+
+  /**
+   * Listens to the pointer, wherever the node is shown: in a view on a mounted stage or on a
+   * WebGL canvas. Events also reach the groups around the node.
+   */
+  on<K extends keyof IuiSpaceEvents>(type: K, listener: (event: IuiSpaceEvents[K]) => void): () => void {
+    return (this.#events ??= new IuiEmitter()).on(type, listener);
+  }
+
+  /** @internal */
+  emit<K extends keyof IuiSpaceEvents>(type: K, event: IuiSpaceEvents[K]): void {
+    this.#events?.emit(type, event);
+  }
+
+  /** @internal */
+  get listening(): boolean {
+    const events = this.#events;
+    return events !== null && (["enter", "leave", "move", "down", "up", "click"] as const).some((type) => events.count(type) > 0);
   }
 
   /** Hook for whoever draws the tree. */
@@ -179,6 +202,11 @@ export interface IuiMeshOptions extends IuiSpaceNodeOptions {
   /** Colour of the edges. */
   stroke?: string | null;
   strokeWidth?: number;
+  /**
+   * Picture laid over the fill, which shows through where the picture is clear. Needs a
+   * geometry with `spots`, which all built-in ones have.
+   */
+  texture?: IuiImageSource | null;
   /** Shades faces by their angle to the light. */
   lit?: boolean;
 }
@@ -188,6 +216,7 @@ export class IuiMesh extends IuiSpaceNode {
   declare fill: string | null;
   declare stroke: string | null;
   declare strokeWidth: number;
+  declare texture: IuiImageSource | null;
   declare lit: boolean;
 
   constructor(options: IuiMeshOptions = {}) {
@@ -196,7 +225,7 @@ export class IuiMesh extends IuiSpaceNode {
   }
 }
 iuiDefineProps(IuiMesh, "shape", { geometry: { points: [], faces: [], solid: false } });
-iuiDefineProps(IuiMesh, "paint", { fill: "#94a3b8", stroke: null, strokeWidth: 1, lit: true });
+iuiDefineProps(IuiMesh, "paint", { fill: "#94a3b8", stroke: null, strokeWidth: 1, texture: null, lit: true });
 
 /** Line through points in space. */
 export class IuiSpaceLine extends IuiSpaceNode {
