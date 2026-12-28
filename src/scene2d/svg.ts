@@ -55,7 +55,7 @@ const matrixText = (matrix: IuiMatrix) => `matrix(${matrix.map((value) => short(
 const FLOOD = { x: "-10000", y: "-10000", width: "30000", height: "30000" };
 
 function filterStep(filter: IuiFilter): IuiSvgNode {
-  if (filter.type === "blur") return node("feGaussianBlur", { stdDeviation: filter.radius });
+  if (filter.type === "blur") return node("feGaussianBlur", { stdDeviation: filter.radiusY === undefined ? filter.radius : `${iuiRound(filter.radius, 4)} ${iuiRound(filter.radiusY, 4)}` });
   if (filter.type === "color") return node("feColorMatrix", { type: "matrix", values: [...filter.matrix, 0, 0, 0, 1, 0].map((value) => iuiRound(value, 5)).join(" ") });
   const { x, y, blur, color } = filter;
   return node("feDropShadow", { dx: x, dy: y, stdDeviation: blur / 2, ...colorAttributes("flood-color", "flood-opacity", color) });

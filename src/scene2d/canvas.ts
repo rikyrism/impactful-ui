@@ -151,8 +151,8 @@ export class IuiCanvasSurface implements IuiSurface {
         next.shadowOffsetX = filter.dx;
         next.shadowOffsetY = filter.dy;
         next.drawImage(current.canvas, 0, 0);
-      } else if ("filter" in next && (filter.type === "color" || Math.abs(filter.x - filter.y) < 0.02 * filter.x)) {
-        next.filter = filter.type === "color" ? filter.css : `blur(${filter.x}px)`;
+      } else if ("filter" in next && (filter.type === "color" ? filter.css !== undefined : Math.abs(filter.x - filter.y) < 0.02 * filter.x)) {
+        next.filter = filter.type === "color" ? filter.css! : `blur(${filter.x}px)`;
         next.drawImage(current.canvas, 0, 0);
       } else filterByHand(current, next, filter);
       next.restore();

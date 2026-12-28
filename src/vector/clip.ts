@@ -11,7 +11,10 @@ import {
   type IuiSurface,
   iuiWithGroup,
 } from "../scene2d/surface.ts";
-import { type IuiTextMeasure, iuiGraphemes, iuiLayoutText, iuiMeasureText } from "../scene2d/text.ts";
+import { IUI_JOINED_LETTERS, type IuiTextMeasure, iuiGraphemes, iuiLayoutText, iuiMeasureText } from "../scene2d/text.ts";
+import { type EffectState, compileEffects } from "./clip-effects.ts";
+import { type ClipLetter, type ClipTextLook, compileLetters } from "./clip-letters.ts";
+import { iuiOffsetPath } from "./combine.ts";
 import { compileOutlines, compilePlacement, compileShapes, toCssColor } from "./clip-shapes.ts";
 import {
   type ClipContext,
@@ -71,6 +74,7 @@ interface Layer {
   isMatte: boolean;
   placement: ReturnType<typeof compilePlacement>;
   masks: { mode: string; inverted: boolean; path: Track<IuiPath>; opacity: Track<number> }[];
+  effects: Track<EffectState> | null;
   /** `null` for layers that only move others. */
   paint: Paint | null;
 }
@@ -211,7 +215,8 @@ class Compiler implements ClipContext {
     const paintLayer = (index: number, surface: IuiSurface, frame: number, depth = 0): void => {
       const layer = layers[index]!;
       if (!layer.paint || frame < layer.from || frame >= layer.to) return;
-      const { opacity } = layer.placement(frame);
+      const effects = layer.effects?.(frame);
+      const opacity = layer.placement(frame).opacity * (effects?.opacity ?? 1);
       if (opacity <= 0) return;
       const { matte, masks, paint } = layer;
       let mask: IuiMask | null = null;
@@ -221,13 +226,14 @@ class Compiler implements ClipContext {
       }
       iuiWithGroup(surface, { opacity, blend: layer.blend, mask, isolate: true }, () => {
         const matrix = matrixOf(layer, frame);
+        const filters = effects?.filters ?? [];
         const active = masks.filter(({ mode }) => mode !== "n");
         const [only] = active;
         if (active.length === 1 && only && only.mode === "a" && !only.inverted && only.opacity(frame) >= 100) {
-          iuiWithGroup(surface, { matrix, clip: { path: only.path(frame) } }, () => paint(surface, frame));
+          iuiWithGroup(surface, { matrix, filters, clip: { path: only.path(frame) } }, () => paint(surface, frame));
           return;
         }
-        iuiWithGroup(surface, { matrix, mask: active.length > 0 ? foldMasks(active, frame) : null }, () => paint(surface, frame));
+        iuiWithGroup(surface, { matrix, filters, mask: active.length > 0 ? foldMasks(active, frame) : null }, () => paint(surface, frame));
       });
     };
     return (surface, frame) => {
@@ -241,7 +247,6 @@ class Compiler implements ClipContext {
   #layer(raw: Json, open: readonly string[]): Layer {
     const blend = BLENDS.get(num(raw.bm));
     if (!blend) this.warn("a blend mode of this file is not supported and shows as normal");
-    if (list(raw.ef).some((effect) => record(effect).en !== 0)) this.warn("layer effects such as blur and shadow are not shown");
     if (raw.ddd === 1) this.warn("3d layers are shown flat");
     const matte = MATTES[num(raw.tt)];
     return {
@@ -253,18 +258,29 @@ class Compiler implements ClipContext {
       blend: blend ?? "normal",
       matte: matte ? { mode: matte, source: typeof raw.tp === "number" ? raw.tp : null } : null,
       isMatte: num(raw.td) > 0,
+      effects: compileEffects(list(raw.ef), this),
       placement: compilePlacement(record(raw.ks), num(raw.ao) === 1, this),
       masks: list(raw.masksProperties).map((entry) => {
         const mask = record(entry);
-        if (isRecord(mask.x) && mask.x.k !== 0 && mask.x.k !== undefined) this.warn("growing or shrinking masks is not supported");
         return {
           mode: text(mask.mode, "a"),
           inverted: mask.inv === true,
-          path: compileOutline(mask.pt, mask.cl !== false, this),
+          path: this.#grown(compileOutline(mask.pt, mask.cl !== false, this), compileNumber(mask.x, 0, this)),
           opacity: compileNumber(mask.o, 100, this),
         };
       }),
       paint: this.#content(raw, open),
+    };
+  }
+
+  /** Outline of a mask that is moved outward or inward by a distance. */
+  #grown(path: Track<IuiPath>, by: Track<number>): Track<IuiPath> {
+    let last: { path: IuiPath; by: number; grown: IuiPath } | null = null;
+    return (frame) => {
+      const [now, distance] = [path(frame), by(frame)];
+      if (distance === 0) return now;
+      if (last?.path !== now || last.by !== distance) last = { path: now, by: distance, grown: iuiOffsetPath(now, distance, { join: "round" }) };
+      return last.grown;
     };
   }
 
@@ -285,7 +301,7 @@ class Compiler implements ClipContext {
         return shapes;
       }
       case 5:
-        return this.#text(record(raw.t));
+        return this.#text(record(raw.t), list(raw.masksProperties));
       case 3:
         return null;
       default:
@@ -342,19 +358,28 @@ class Compiler implements ClipContext {
     return (surface) => surface.image(source, box);
   }
 
-  #text(raw: Json): Paint | null {
-    if (list(raw.a).length > 0) this.warn("letter-by-letter text animation is not supported; the text shows as a whole");
-    if (isRecord(raw.p) && raw.p.m !== undefined) this.warn("text along a path is shown as a straight line");
+  #text(raw: Json, masks: readonly unknown[]): Paint | null {
+    const line = record(raw.p);
+    const track = isRecord(masks[num(line.m, -1)]) ? record(masks[num(line.m)]) : null;
+    const route = track && {
+      path: compileOutline(track.pt, track.cl !== false, this),
+      first: compileNumber(line.f, 0, this),
+      last: compileNumber(line.l, 0, this),
+      reversed: compileNumber(line.r, 0, this),
+      upright: compileNumber(line.p, 1, this),
+      stretched: compileNumber(line.a, 0, this),
+    };
+    const paintLetters = route || list(raw.a).length > 0 ? compileLetters(raw, route, this) : null;
     const data = record(raw.d);
     const versions = Array.isArray(data.k)
       ? data.k.map((key) => ({ at: num(record(key).t), content: record(record(key).s) }))
       : [{ at: 0, content: isRecord(data.k) ? data.k : data }];
-    const paints = versions.sort((a, b) => a.at - b.at).map(({ at, content }) => ({ at, paint: this.#textBlock(content) }));
+    const paints = versions.sort((a, b) => a.at - b.at).map(({ at, content }) => ({ at, paint: this.#textBlock(content, paintLetters) }));
     if (paints.length === 0) return null;
-    return (surface, frame) => (paints.findLast(({ at }) => at <= frame) ?? paints[0]!).paint(surface);
+    return (surface, frame) => (paints.findLast(({ at }) => at <= frame) ?? paints[0]!).paint(surface, frame);
   }
 
-  #textBlock(raw: Json): (surface: IuiSurface) => void {
+  #textBlock(raw: Json, paintLetters: ReturnType<typeof compileLetters> | null): Paint {
     const size = Math.max(0, num(raw.s, 16));
     const entry = this.#fonts.get(text(raw.f)) ?? {};
     const style = text(entry.fStyle);
@@ -388,6 +413,41 @@ class Compiler implements ClipContext {
       x: inBox ? num(boxX) + (num(boxWidth) - width) * share : -width * share,
       y: (inBox ? num(boxY) + size * 0.8 : 0) + i * step - num(raw.ls),
     }));
+    if (paintLetters) {
+      const strokeFirst = raw.of !== true;
+      const letters: ClipLetter[] = [];
+      let word = 0;
+      place.forEach(({ line, x, y }, index) => {
+        const parts = !asOutlines && IUI_JOINED_LETTERS.test(line) ? (line.match(/\s+|\S+/g) ?? []) : iuiGraphemes(line);
+        let before = "";
+        parts.forEach((part, i) => {
+          const from = measure(before, font) + i * spacing;
+          before += part;
+          const isSpace = /^\s+$/.test(part);
+          if (isSpace && letters.length > 0 && !letters[letters.length - 1]!.isSpace) word++;
+          const shape = asOutlines ? letterOf(part)?.outline(0).transform([size / 100, 0, 0, size / 100, 0, 0]) : undefined;
+          const width = measure(part, font);
+          letters.push({
+            x: x + from,
+            y,
+            width,
+            isSpace,
+            line: index,
+            word,
+            paint: (surface, fillColor, strokeStyle) => {
+              if (!asOutlines) return void (fillColor && surface.text({ text: part, x: 0, y: 0, width, font, paint: fillColor }));
+              if (!shape) return;
+              const steps = [() => fillColor && surface.fill(shape, fillColor), () => strokeStyle && surface.stroke(shape, strokeStyle)];
+              for (const step of strokeFirst ? steps.reverse() : steps) step();
+            },
+          });
+        });
+        if (letters.length > 0 && !letters[letters.length - 1]!.isSpace) word++;
+      });
+      const channels = (value: unknown) => list(value).map((channel) => num(channel) / (this.byteColors ? 255 : 1));
+      const look: ClipTextLook = { size, share, fill: Array.isArray(raw.fc) ? channels(raw.fc) : null, stroke: Array.isArray(raw.sc) ? { color: channels(raw.sc), width: num(raw.sw) } : null };
+      return (surface, frame) => paintLetters(surface, frame, letters, look);
+    }
     if (!asOutlines) {
       return (surface) => {
         if (!fill) return;

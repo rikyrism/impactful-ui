@@ -16,9 +16,11 @@ export interface IuiShadow {
  * holds three rows of red, green, blue, alpha and a constant.
  */
 export type IuiFilter =
-  | { type: "blur"; radius: number }
+  /** `radiusY` makes it differ from top to bottom. */
+  | { type: "blur"; radius: number; radiusY?: number }
   | { type: "shadow"; x: number; y: number; blur: number; color: string }
-  | { type: "color"; matrix: readonly number[]; css: string };
+  /** Three rows of five factors: red, green, blue, alpha and a fixed share. `css` says the same in CSS, if that is possible. */
+  | { type: "color"; matrix: readonly number[]; css?: string };
 
 const LIGHT = [0.2126, 0.7152, 0.0722] as const;
 
@@ -107,20 +109,23 @@ export function iuiParseFilter(text: string): IuiFilter[] {
 /** Leaves out steps that change nothing, so that nothing is spent on them. */
 export function iuiActiveFilters(filters: readonly IuiFilter[] | undefined): readonly IuiFilter[] {
   if (!filters || filters.length === 0) return [];
-  return filters.filter((filter) => filter.type === "color" || (filter.type === "blur" ? filter.radius > 0 : (iuiTryParseColor(filter.color)?.a ?? 1) > 0));
+  return filters.filter((filter) => filter.type === "color" || (filter.type === "blur" ? filter.radius > 0 || (filter.radiusY ?? 0) > 0 : (iuiTryParseColor(filter.color)?.a ?? 1) > 0));
 }
 
 /** The same steps in the pixels of a surface. Blurs may differ by direction once content is stretched. */
 export type IuiPixelFilter =
   | { type: "blur"; x: number; y: number }
   | { type: "shadow"; dx: number; dy: number; x: number; y: number; color: string }
-  | { type: "color"; matrix: readonly number[]; css: string };
+  | { type: "color"; matrix: readonly number[]; css?: string };
 
 export function iuiFiltersInPixels(filters: readonly IuiFilter[], [a, b, c, d]: IuiMatrix): IuiPixelFilter[] {
   const [wide, high] = [Math.hypot(a, c), Math.hypot(b, d)];
   return filters.map((filter): IuiPixelFilter => {
     if (filter.type === "color") return filter;
-    if (filter.type === "blur") return { type: "blur", x: filter.radius * wide, y: filter.radius * high };
+    if (filter.type === "blur") {
+      const { radius, radiusY = radius } = filter;
+      return { type: "blur", x: Math.hypot(a * radius, c * radiusY), y: Math.hypot(b * radius, d * radiusY) };
+    }
     const { x, y, blur, color } = filter;
     return { type: "shadow", dx: a * x + c * y, dy: b * x + d * y, x: (blur / 2) * wide, y: (blur / 2) * high, color };
   });
