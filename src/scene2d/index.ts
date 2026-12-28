@@ -1,3 +1,4 @@
+export * from "./filter.ts";
 export * from "./surface.ts";
 export * from "./canvas.ts";
 export * from "./svg.ts";
@@ -5,6 +6,7 @@ export * from "./raster.ts";
 export * from "./node.ts";
 export * from "./shapes.ts";
 export * from "./text.ts";
+export * from "./path-text.ts";
 export * from "./pointer.ts";
 export * from "./stage.ts";
 export * from "./clip-node.ts";
