@@ -82,5 +82,10 @@ export async function waitForChoice(folder: string, seconds: number): Promise<Ou
 export async function closeChoice(folder: string): Promise<boolean> {
   const url = await running(folder);
   if (!url) return false;
-  return (await fetch(`${url}close`, { method: "POST" })).ok;
+  // It may be on its way out already, and then the connection breaks.
+  const response = await fetch(`${url}close`, { method: "POST" }).catch(() => undefined);
+  if (response && !response.ok) return false;
+  // Whoever comes next must not meet a server that is about to go.
+  for (let i = 0; i < 50 && (await running(folder)); i++) await pause(50);
+  return true;
 }
