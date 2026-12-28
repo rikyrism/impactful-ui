@@ -929,6 +929,63 @@ check("solids are clicked on a webgl canvas and in a scene", async () => {
   stage.unmount();
 });
 
+check("named states move everything inside, one after the other, and can turn round", async () => {
+  const container = room();
+  let go: (state: string) => void = () => {};
+  const log: string[] = [];
+  const item: r.IuiMotionStates = { open: { to: { opacity: 1, x: 0 }, timing: { duration: 80, ease: "linear" } }, closed: (index) => ({ to: { opacity: 0, x: 10 * (index + 1) }, timing: { duration: 80 } }) };
+  function Menu() {
+    const [state, setState] = useState("closed");
+    go = setState;
+    return h(r.IuiMotion as never, { as: "ul", id: "menu", state, goneIn: "closed", onArrive: (name: string) => log.push(name), states: { open: { to: { opacity: 1 }, timing: { duration: 60, stagger: 60, when: "before" } }, closed: { to: { opacity: 0 }, timing: { duration: 60, stagger: -30, when: "after" } } } } as never,
+      ["a", "b", "c"].map((key) => h("div", { key }, h(r.IuiMotion as never, { as: "li", states: item, style: { color: "red" }, className: "item" } as never, key))));
+  }
+  const root = createRoot(container);
+  root.render(h(StrictMode, null, h(Menu)));
+  await wait(50);
+  equal(container.querySelector("#menu"), null, "gone at first");
+  go("open");
+  await until(() => container.querySelector("#menu") !== null, "opening");
+  const items = () => [...container.querySelectorAll<HTMLElement>(".item")];
+  const seen = () => items().map((element) => Number(getComputedStyle(element).opacity));
+  equal(new DOMMatrix(getComputedStyle(items()[2]!).transform).e, 30, "own place at first");
+  equal(seen(), [0, 0, 0]);
+  await until(() => seen()[0]! > 0.3, "first item");
+  equal(seen()[2], 0, "last one waits");
+  await until(() => log.includes("open"), "arriving");
+  equal(seen(), [1, 1, 1]);
+  equal(items().map((element) => element.style.transform), ["", "", ""], "transform at rest");
+  equal(items()[0]!.style.color, "red");
+  go("closed");
+  await until(() => seen()[2]! < 0.7, "last one leaves first");
+  equal(seen()[0], 1, "first one waits");
+  equal(container.querySelector<HTMLElement>("#menu")!.inert, true);
+  const middle = seen()[2]!;
+  go("open");
+  await frames(1);
+  near(seen()[2]!, middle, 0.35, "no jump");
+  await wait(350);
+  equal(seen(), [1, 1, 1], "back again");
+  go("closed");
+  await until(() => container.querySelector("#menu") === null, "going");
+  equal(log.filter((name) => name === "closed").length, 1);
+  root.unmount();
+});
+
+check("server markup of named states is taken over", async () => {
+  const Card = () => h(r.IuiMotion as never, { state: "in", initial: "out", id: "card", states: { in: { to: { y: 0, opacity: 1 }, timing: { duration: 40 } }, out: { to: { y: 24, opacity: 0 } } } } as never, "Hi");
+  const html = renderToString(h(Card));
+  equal(html.includes("translateY(24px)") && html.includes("opacity:0"), true, "first look");
+  const container = room(html);
+  const errors: unknown[] = [];
+  const root = hydrateRoot(container, h(Card), { onRecoverableError: (error) => errors.push(error) });
+  const card = container.querySelector<HTMLElement>("#card")!;
+  await until(() => card.style.opacity === "1", "arriving");
+  await wait(30);
+  equal([errors.length, card.style.transform], [0, ""]);
+  root.unmount();
+});
+
 check("a text script plays, is heard once and leaves no trace", async () => {
   const place = room("<p>Read <b>this</b></p>").firstElementChild as HTMLElement;
   const before = place.innerHTML;
