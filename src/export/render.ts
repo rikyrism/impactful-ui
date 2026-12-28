@@ -1,4 +1,5 @@
 import { IuiError } from "../core/errors.ts";
+import { iuiClamp } from "../core/math.ts";
 import type { IuiPixels } from "../scene2d/raster.ts";
 import type { IuiStage } from "../scene2d/stage.ts";
 import type { IuiTimeline } from "../timeline/timeline.ts";
@@ -36,6 +37,13 @@ export interface IuiRenderOptions {
   start?: number;
   scale?: number;
   background?: string;
+  /**
+   * Smears what moves fast, as a camera does. The number is the share of each frame during
+   * which light comes in: 0.5 is usual in films, 1 leaves no gaps.
+   */
+  shutter?: number;
+  /** Moments that are mixed into one frame when there is a `shutter`. Default 8. */
+  samples?: number;
   signal?: AbortSignal;
   onProgress?: (done: number, total: number) => void;
   /** Replaces the built-in rasteriser, for example to read back a browser canvas with real fonts. */
@@ -44,6 +52,38 @@ export interface IuiRenderOptions {
 
 export interface IuiRenderedFrame extends IuiFrameTime {
   pixels: IuiPixels;
+}
+
+/** Average of several pictures of the same size. */
+class FrameMixer {
+  #sum: Float32Array | null = null;
+  #size = { width: 0, height: 0 };
+  #count = 0;
+
+  add({ width, height, data }: IuiPixels): void {
+    this.#sum ??= new Float32Array(data.length);
+    this.#size = { width, height };
+    this.#count++;
+    const sum = this.#sum;
+    for (let i = 0; i < data.length; i += 4) {
+      const alpha = data[i + 3]!;
+      // Colour counts only as far as it can be seen.
+      for (let k = 0; k < 3; k++) sum[i + k]! += data[i + k]! * alpha;
+      sum[i + 3]! += alpha;
+    }
+  }
+
+  finish(): IuiPixels {
+    const sum = this.#sum!;
+    const data = new Uint8ClampedArray(sum.length);
+    for (let i = 0; i < sum.length; i += 4) {
+      const alpha = sum[i + 3]!;
+      if (alpha === 0) continue;
+      for (let k = 0; k < 3; k++) data[i + k] = Math.round(sum[i + k]! / alpha);
+      data[i + 3] = Math.round(alpha / this.#count);
+    }
+    return { ...this.#size, data };
+  }
 }
 
 /**
@@ -59,14 +99,31 @@ export async function* iuiRenderFrames(
   const whole = timeline.totalDuration === Infinity ? timeline.duration : timeline.totalDuration;
   const times = iuiFrameTimes({ duration: options.duration ?? Math.max(0, whole - start), fps });
   const raster = options.background === undefined ? { scale } : { scale, background: options.background };
+  const { shutter = 0, samples = 8 } = options;
+  if (!(shutter >= 0 && shutter <= 1)) throw new IuiError("invalid-argument", "the shutter must be between 0 and 1");
+  if (!(Number.isInteger(samples) && samples >= 1 && samples <= 256)) throw new IuiError("invalid-argument", "samples must be a whole number between 1 and 256");
+  const count = shutter > 0 ? samples : 1;
+  const shoot = (frame: IuiFrameTime) => {
+    timeline.seek(start + frame.time, { silent: true });
+    return options.capture ? options.capture(stage, frame) : stage.toPixels(raster);
+  };
   const resume = timeline.time;
   const { isPlaying: wasPlaying, direction } = timeline;
   if (wasPlaying) timeline.pause();
   try {
     for (const frame of times) {
       if (signal?.aborted) throw new IuiError("aborted", "rendering was aborted", { cause: signal.reason });
-      timeline.seek(start + frame.time, { silent: true });
-      const pixels = options.capture ? await options.capture(stage, frame) : stage.toPixels(raster);
+      let pixels: IuiPixels;
+      if (count === 1) pixels = await shoot(frame);
+      else {
+        const mix = new FrameMixer();
+        for (let i = 0; i < count; i++) {
+          // Spread evenly around the moment itself, so that nothing seems to run early or late.
+          const time = iuiClamp(frame.time + ((i + 0.5) / count - 0.5) * shutter * frame.duration, -start, Math.max(0, whole - start));
+          mix.add(await shoot({ ...frame, time }));
+        }
+        pixels = mix.finish();
+      }
       yield { ...frame, pixels };
       onProgress?.(frame.index + 1, times.length);
       // Lets the host breathe, so progress shows and aborting works.

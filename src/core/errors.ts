@@ -6,7 +6,8 @@ export type IuiErrorCode =
   | "unsupported"
   | "aborted"
   | "timeout"
-  | "cycle";
+  | "cycle"
+  | "failed";
 
 export class IuiError extends Error {
   readonly code: IuiErrorCode;
