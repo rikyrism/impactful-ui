@@ -648,6 +648,67 @@ check("an element attached to space twice comes back whole", () => {
   equal([text.parentElement === host, text.getAttribute("style")], [true, "color:red"], "place and style");
 });
 
+const softened = () => {
+  const stage = new iui.IuiStage({ width: 240, height: 180, background: "#fffaf0" });
+  stage.add(
+    new iui.IuiRect({ x: -40, y: -40, width: 330, height: 70, fill: "#0f766e", blur: 6 }),
+    new iui.IuiRect({ x: 30, y: 50, width: 50, height: 40, radius: 8, fill: "#be123c", rotation: 20, scale: 1.3, shadow: "6px 8px 10px rgb(0 0 0 / 0.6)" }),
+    new iui.IuiRect({ x: 110, y: 50, width: 50, height: 40, fill: "#1d4ed8", filter: "brightness(1.3) saturate(0.5) hue-rotate(80deg) contrast(0.8)" }),
+    new iui.IuiRect({ x: 180, y: 50, width: 40, height: 40, fill: "#a16207", filter: "sepia(0.5) invert(0.3) grayscale(0.4)" }),
+    new iui.IuiGroup({
+      x: 20,
+      y: 110,
+      opacity: 0.8,
+      clip: iui.IuiPath.parse("M0 0H70V45H0Z"),
+      shadow: { x: 4, y: 4, blur: 2, color: "#000000" },
+      children: [new iui.IuiEllipse({ x: 30, y: 25, radius: 20, fill: "#15803d", blur: 1.5 }), new iui.IuiRect({ x: 40, y: 10, width: 60, height: 20, fill: "#7c3aed" })],
+    }),
+    new iui.IuiRect({ x: 140, y: 120, width: 30, height: 30, fill: "#111", scaleX: 2, blur: 3 }),
+  );
+  return stage;
+};
+
+check("shadows, blurs and colour filters look the same everywhere", async () => {
+  const stage = softened();
+  const soft = stage.toPixels();
+  const context = (factory?: typeof iui.iuiCreateContext) => {
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    Object.assign(ctx.canvas, SIZE);
+    ctx.fillStyle = "#fffaf0";
+    ctx.fillRect(0, 0, SIZE.width, SIZE.height);
+    stage.render(new iui.IuiCanvasSurface(ctx, factory));
+    return ctx.getImageData(0, 0, SIZE.width, SIZE.height).data;
+  };
+  const native = difference(context(), soft.data);
+  near(native.mean, 0, 1.5, "canvas");
+  near(native.far, 0, 0.004, "canvas");
+  // Some browsers have no filters on a canvas.
+  const byHand = difference(
+    context((width, height) => {
+      const ctx = iui.iuiCreateContext(width, height)!;
+      return new Proxy(ctx, {
+        has: (target, key) => key !== "filter" && key in target,
+        get: (target, key) => {
+          const value = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+        set: (target, key, value) => Reflect.set(target, key, value),
+      });
+    }),
+    soft.data,
+  );
+  near(byHand.mean, 0, 1.5, "by hand");
+  const picture = new Image();
+  picture.src = `data:image/svg+xml,${encodeURIComponent(stage.toSvg())}`;
+  await picture.decode();
+  const ctx = document.createElement("canvas").getContext("2d")!;
+  Object.assign(ctx.canvas, SIZE);
+  ctx.drawImage(picture, 0, 0);
+  const svg = difference(ctx.getImageData(0, 0, SIZE.width, SIZE.height).data, soft.data);
+  near(svg.mean, 0, 1.5, "svg");
+  near(svg.far, 0, 0.004, "svg");
+});
+
 check("a text script plays, is heard once and leaves no trace", async () => {
   const place = room("<p>Read <b>this</b></p>").firstElementChild as HTMLElement;
   const before = place.innerHTML;
