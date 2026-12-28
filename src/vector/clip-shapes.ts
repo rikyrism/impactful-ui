@@ -21,6 +21,7 @@ import {
   record,
 } from "./clip-values.ts";
 import { type IuiCurve, IuiPath, IuiPathBuilder, iuiCurvePoint, iuiCurveSlope, iuiLineCurve } from "./path.ts";
+import { iuiCombinePaths, iuiOffsetPath } from "./combine.ts";
 import { iuiRoundCorners } from "./shapes.ts";
 import { iuiTrimPath } from "./stroke.ts";
 
@@ -398,8 +399,15 @@ function compileItem(raw: Json, context: ClipContext): Step | null {
     case "rp":
       return compileRepeater(raw, context);
     case "mm":
-      if (num(raw.mm, 1) !== 1) context.warn("combining shapes by cutting is not supported; the shapes are drawn together");
-      return null;
+      return compileMerge(num(raw.mm, 1));
+    case "op": {
+      const [amount, limit] = [compileNumber(raw.a, 0, context), compileNumber(raw.ml, 4, context)];
+      const join = raw.lj === 2 ? "round" : raw.lj === 3 ? "bevel" : "miter";
+      return (content, frame) => {
+        const by = amount(frame);
+        if (by !== 0) for (const outline of distinct(content)) outline.path = iuiOffsetPath(outline.path, by, { join, miterLimit: limit(frame) });
+      };
+    }
     case "tr":
     case "no":
       return null;
@@ -407,6 +415,18 @@ function compileItem(raw: Json, context: ClipContext): Step | null {
       context.warn(`shape item "${String(raw.ty)}" is not supported and was skipped`);
       return null;
   }
+}
+
+/** Makes one outline of all the ones before it. */
+function compileMerge(mode: number): Step | null {
+  const kind = ({ 2: "union", 3: "subtract", 4: "intersect", 5: "exclude" } as const)[mode];
+  if (!kind) return null;
+  return (content) => {
+    if (content.outlines.length === 0) return;
+    // The lowest shape is the one from which the others are taken away.
+    const paths = content.outlines.map(({ outline, matrix }) => outline.path.transform(matrix)).reverse();
+    content.outlines = [{ outline: { path: iuiCombinePaths(kind, paths) }, matrix: IUI_IDENTITY }];
+  };
 }
 
 function compileRepeater(raw: Json, context: ClipContext): Step {

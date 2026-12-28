@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { IuiRandom } from "../src/core/index.ts";
-import { type IuiCombination, IuiPath, iuiCombinePaths, iuiEllipsePath, iuiRectPath, iuiSimplifyPath, iuiStarPath } from "../src/vector/index.ts";
+import { type IuiCombination, IuiPath, iuiCombinePaths, iuiEllipsePath, iuiOffsetPath, iuiRectPath, iuiSimplifyPath, iuiStarPath } from "../src/vector/index.ts";
 
 const near = (actual: number, expected: number, tolerance = 1e-6, what = "") => assert.ok(Math.abs(actual - expected) <= tolerance, `${what} ${actual} is not ${expected}`);
 const rect = (x: number, y: number, width: number, height: number) => iuiRectPath({ x, y, width, height });
@@ -82,6 +82,35 @@ test("any shapes give what a look at every point gives", () => {
           assert.equal(result.contains(point, test), wanted, `round ${round}, ${kind}, ${rule}: ${shapes.map(String).join(" | ")} at ${point.x} ${point.y}`);
         }
       }
+    }
+  }
+});
+
+test("outlines grow and shrink by a distance", () => {
+  const square = rect(0, 0, 10, 10);
+  near(iuiOffsetPath(square, 2).area(), 196);
+  near(iuiOffsetPath(square, 2, { join: "bevel" }).area(), 188);
+  near(iuiOffsetPath(square, 2, { join: "round" }).area(), 100 + 80 + Math.PI * 4, 0.1);
+  near(iuiOffsetPath(square, -2).area(), 36);
+  assert.ok(iuiOffsetPath(square, -5.1).isEmpty);
+  near(iuiOffsetPath(iuiEllipsePath(0, 0, 50), -20).area(), Math.PI * 900, 5);
+  // The hole shrinks while the outside grows, whichever way they were drawn.
+  const ring = square.concat(rect(3, 3, 4, 4));
+  near(iuiOffsetPath(ring, 1, { rule: "evenodd" }).area(), 144 - 4);
+  near(iuiOffsetPath(ring.reverse(), 1, { rule: "evenodd" }).area(), 144 - 4);
+  // A narrow waist breaks in two.
+  const bone = iuiCombinePaths("union", [rect(0, 0, 10, 10), rect(9, 4, 12, 2), rect(20, 0, 10, 10)]);
+  assert.equal(iuiOffsetPath(bone, -1.5).subpaths.length, 2);
+  const random = new IuiRandom(3);
+  for (let round = 0; round < 60; round++) {
+    const at = () => random.range(0, 100);
+    const shape = iuiSimplifyPath(IuiPath.parse(`M${Array.from({ length: 6 }, () => `${at()} ${at()}`).join("L")}Z`));
+    const by = random.range(-6, 8);
+    const grown = iuiOffsetPath(shape, by, { join: "round" });
+    for (let i = 0; i < 40; i++) {
+      const point = { x: random.range(-10, 110), y: random.range(-10, 110) };
+      const gap = shape.nearest(point)!.distance * (shape.contains(point) ? -1 : 1);
+      if (Math.abs(gap - by) > 0.15) assert.equal(grown.contains(point), gap < by, `round ${round}: ${shape} by ${by} at ${point.x} ${point.y}`);
     }
   }
 });

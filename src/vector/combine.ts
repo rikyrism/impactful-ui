@@ -127,9 +127,13 @@ function cutAtCrossings(edges: readonly Edge[], corners: Corners, reach: number)
  * so it looks right with either fill rule.
  */
 export function iuiCombinePaths(kind: IuiCombination, paths: readonly IuiPath[], options: { rule?: "nonzero" | "evenodd" } = {}): IuiPath {
+  return combine(kind, paths, options.rule ?? "nonzero");
+}
+
+/** `clockwise` counts only what is surrounded clockwise more often than the other way. */
+function combine(kind: IuiCombination, paths: readonly IuiPath[], rule: "nonzero" | "evenodd" | "clockwise"): IuiPath {
   const keeps = KEEPS[kind];
   if (!keeps) throw new IuiError("invalid-argument", `there is no combination named "${kind}"`);
-  const { rule = "nonzero" } = options;
   const curves: IuiCurve[] = [];
   const owners: number[] = [];
   paths.forEach((path, shape) => {
@@ -178,7 +182,6 @@ export function iuiCombinePaths(kind: IuiCombination, paths: readonly IuiPath[],
   const kept = new Map<number, Edge[]>();
   const rows = lookUp(list, points, box.y, box.height, "y");
   const columns = lookUp(list, points, box.x, box.width, "x");
-  const isInside = (winding: number) => (rule === "evenodd" ? winding % 2 !== 0 : winding !== 0);
   for (const wall of list) {
     const [a, b] = [points[wall.edge.a]!, points[wall.edge.b]!];
     const steep = Math.abs(b.y - a.y) >= Math.abs(b.x - a.x);
@@ -197,6 +200,7 @@ export function iuiCombinePaths(kind: IuiCombination, paths: readonly IuiPath[],
     }
     const sign = b[along] > a[along] ? 1 : -1;
     const near = beyond.map((winding, i) => winding + wall.turns[i]! * sign);
+    const isInside = (winding: number) => (rule === "evenodd" ? winding % 2 !== 0 : rule === "nonzero" ? winding !== 0 : winding * (steep ? 1 : -1) > 0);
     const [far, close] = [keeps(beyond.map(isInside)), keeps(near.map(isInside))];
     if (far === close) continue;
     // The inside always lies to the right, so outsides run clockwise and holes the other way.
@@ -279,4 +283,61 @@ function isSliver(loop: readonly Edge[], points: readonly IuiPoint[], area: numb
 /** Outline without overlaps inside itself, painted the same as before. */
 export function iuiSimplifyPath(path: IuiPath, options: { rule?: "nonzero" | "evenodd" } = {}): IuiPath {
   return iuiCombinePaths("union", [path], options);
+}
+
+export interface IuiOffsetOptions {
+  /** How gaps at corners are closed when the outline moves away from them. */
+  join?: "miter" | "round" | "bevel";
+  /** Longest spike of a mitred corner, as a multiple of the distance. */
+  miterLimit?: number;
+  rule?: "nonzero" | "evenodd";
+}
+
+/** Makes a filled shape grow by a distance on every side, or shrink when it is negative. Holes do the opposite. */
+export function iuiOffsetPath(path: IuiPath, by: number, options: IuiOffsetOptions = {}): IuiPath {
+  if (!Number.isFinite(by)) throw new IuiError("invalid-argument", "the distance must be a finite number");
+  const { join = "miter", miterLimit = 4, rule = "nonzero" } = options;
+  const clean = combine("union", [path], rule);
+  if (by === 0 || clean.isEmpty) return clean;
+  const box = clean.bounds()!;
+  const reach = Math.abs(by);
+  const fine = Math.max(box.width, box.height, reach) / 4000;
+  const rings = clean.flatten(fine).flatMap((given) => {
+    const points = given.filter((p, i) => Math.hypot(p.x - given[(i || given.length) - 1]!.x, p.y - given[(i || given.length) - 1]!.y) > 1e-9);
+    if (points.length < 3) return [];
+    const count = points.length;
+    const ways = points.map((a, i) => {
+      const b = points[(i + 1) % count]!;
+      const size = Math.hypot(b.x - a.x, b.y - a.y);
+      return { x: (b.x - a.x) / size, y: (b.y - a.y) / size };
+    });
+    const moved: IuiPoint[] = [];
+    points.forEach((corner, i) => {
+      const [into, out] = [ways[(i || count) - 1]!, ways[i]!];
+      const cross = into.x * out.y - into.y * out.x;
+      const dot = into.x * out.x + into.y * out.y;
+      const [p, q] = [into, out].map((way) => ({ x: corner.x + way.y * by, y: corner.y - way.x * by })) as [IuiPoint, IuiPoint];
+      if (Math.abs(cross) < 1e-9 && dot > 0) moved.push(q);
+      // Towards the inside of a corner the sides cross each other. Going through the corner itself
+      // turns what is too much the wrong way round, so that it is left out in the end.
+      else if (cross * by < 0) moved.push(p, corner, q);
+      else {
+        const spike = 1 / Math.sqrt(Math.max(1e-12, (1 + dot) / 2));
+        moved.push(p);
+        if (join === "miter" && spike <= miterLimit) {
+          const middle = { x: p.x + q.x - 2 * corner.x, y: p.y + q.y - 2 * corner.y };
+          const size = Math.hypot(middle.x, middle.y);
+          if (size > 1e-12) moved.push({ x: corner.x + (middle.x / size) * reach * spike, y: corner.y + (middle.y / size) * reach * spike });
+        } else if (join !== "bevel") {
+          const turn = Math.atan2(Math.abs(cross), dot);
+          const steps = join === "miter" ? 1 : Math.max(1, Math.ceil(turn / (2 * Math.acos(Math.max(0.5, 1 - fine / reach)))));
+          const [from, way] = [Math.atan2(p.y - corner.y, p.x - corner.x), Math.sign(cross)];
+          for (let k = 1; k < steps; k++) moved.push({ x: corner.x + reach * Math.cos(from + (way * turn * k) / steps), y: corner.y + reach * Math.sin(from + (way * turn * k) / steps) });
+        }
+        moved.push(q);
+      }
+    });
+    return [{ closed: true, curves: moved.map((point, i) => iuiLineCurve(point, moved[(i + 1) % moved.length]!)) }];
+  });
+  return combine("union", [new IuiPath(rings)], "clockwise");
 }
