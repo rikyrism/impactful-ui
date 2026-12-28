@@ -10,3 +10,4 @@ export * from "./color.ts";
 export * from "./mix.ts";
 export * from "./matrix.ts";
 export * from "./props.ts";
+export * from "./viewport.ts";
