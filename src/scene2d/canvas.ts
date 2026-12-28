@@ -5,6 +5,7 @@ import { type IuiPixelFilter, iuiActiveFilters, iuiFilterPixels, iuiFilterReach,
 import {
   type IuiFillRule,
   type IuiGroupState,
+  type IuiImagePiece,
   type IuiImageSource,
   type IuiPaint,
   type IuiStroke,
@@ -45,14 +46,18 @@ const MOST_ROOM = 400;
 
 export class IuiCanvasSurface implements IuiSurface {
   #ctx: IuiContext2D;
+  #pictures: ((address: string) => CanvasImageSource | null) | undefined;
+  #last: { source: object; picture: CanvasImageSource } | null = null;
   #factory: IuiCanvasFactory;
   #stack: Frame[] = [];
   #spare: IuiContext2D[] = [];
 
   /** Draws into a context as it is, on top of its present transform. */
-  constructor(context: IuiContext2D, factory: IuiCanvasFactory = iuiCreateContext) {
+  /** `pictures` supplies images that are given by address, or `null` while they load. */
+  constructor(context: IuiContext2D, factory: IuiCanvasFactory = iuiCreateContext, pictures?: (address: string) => CanvasImageSource | null) {
     this.#ctx = context;
     this.#factory = factory;
+    this.#pictures = pictures;
   }
 
   push(state: IuiGroupState): void {
@@ -194,19 +199,30 @@ export class IuiCanvasSurface implements IuiSurface {
     ctx.fillText(run.text, run.x, run.y);
   }
 
-  image(source: IuiImageSource, { x, y, width, height }: IuiBox): void {
-    if (typeof source === "string" || !(width > 0 && height > 0)) return;
-    if (iuiIsBlank(source)) return;
+  image(given: IuiImageSource, { x, y, width, height }: IuiBox, piece?: IuiImagePiece): void {
+    const source = typeof given === "string" ? this.#pictures?.(given) : given;
+    if (!source || !(width > 0 && height > 0) || iuiIsBlank(source)) return;
     const picture = "data" in source && source.data instanceof Uint8ClampedArray ? this.#pixels(source as ImageData) : source;
-    if (picture) this.#ctx.drawImage(picture as CanvasImageSource, x, y, width, height);
+    if (!picture) return;
+    const ctx = this.#ctx;
+    if (!piece) return void ctx.drawImage(picture as CanvasImageSource, x, y, width, height);
+    ctx.save();
+    cutTo(ctx, { path: piece.within });
+    ctx.transform(...piece.matrix);
+    ctx.drawImage(picture as CanvasImageSource, x, y, width, height);
+    ctx.restore();
   }
 
-  #pixels({ width, height, data }: { width: number; height: number; data: Uint8ClampedArray }): CanvasImageSource | null {
+  #pixels(source: { width: number; height: number; data: Uint8ClampedArray }): CanvasImageSource | null {
+    // One picture may be drawn in hundreds of pieces.
+    if (this.#last?.source === source) return this.#last.picture;
+    const { width, height, data } = source;
     const ctx = this.#factory(width, height);
     if (!ctx) return null;
     const target = ctx.createImageData(width, height);
     target.data.set(data);
     ctx.putImageData(target, 0, 0);
+    this.#last = { source, picture: ctx.canvas };
     return ctx.canvas;
   }
 

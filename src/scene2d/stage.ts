@@ -5,10 +5,11 @@ import { type IuiPoint, iuiMatrixApply, iuiMatrixInvert } from "../core/matrix.t
 import { type IuiScheduler, iuiDefaultScheduler } from "../core/scheduler.ts";
 import { iuiOwn } from "../core/scope.ts";
 import { listenToSvg, mirrorCanvas } from "./access.ts";
-import { IuiCanvasSurface, type IuiContext2D } from "./canvas.ts";
+import { IuiCanvasSurface, type IuiContext2D, iuiCreateContext } from "./canvas.ts";
 import { IuiGroup, type IuiNode } from "./node.ts";
 import { type IuiPointerInput, IuiPointerRouter } from "./pointer.ts";
 import { type IuiPixels, type IuiRasterOptions, IuiRasterSurface } from "./raster.ts";
+import { PictureFinder, PictureStore } from "./pictures.ts";
 import type { IuiAccess, IuiSurface } from "./surface.ts";
 import { type IuiSvgNode, IuiSvgSurface, iuiPatchSvg, iuiSvgToString } from "./svg.ts";
 
@@ -43,6 +44,7 @@ export class IuiStage extends IuiGroup {
   #scheduler: IuiScheduler | undefined;
   #cancelRedraw: (() => void) | null = null;
   #mounted: { element: HTMLCanvasElement | SVGSVGElement; render(): void; unmount(): void } | null = null;
+  #pictures: PictureStore | null = null;
   #attached = new Map<(element: HTMLCanvasElement | SVGSVGElement) => void | (() => void), void | (() => void)>();
 
   constructor(options: IuiStageOptions) {
@@ -95,10 +97,23 @@ export class IuiStage extends IuiGroup {
         context.fillStyle = this.#background;
         context.fillRect(0, 0, this.width, this.height);
       }
-      this.render(new IuiCanvasSurface(context));
+      this.render(new IuiCanvasSurface(context, iuiCreateContext, (address) => this.#store.get(address)));
     } finally {
       context.restore();
     }
+  }
+
+  get #store(): PictureStore {
+    return (this.#pictures ??= new PictureStore(() => this.changed("paint")));
+  }
+
+  /**
+   * Settles once every picture given by address is there. Wait for it before exporting from a
+   * canvas, where a picture that is still on its way would be missing.
+   */
+  async loaded(): Promise<void> {
+    this.render(new PictureFinder((source) => typeof source === "string" && this.#store.get(source)));
+    await this.#pictures?.settled();
   }
 
   /** Pixels without any browser. `skipped` names content that could not be drawn. */

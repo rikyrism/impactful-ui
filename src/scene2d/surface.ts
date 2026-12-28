@@ -80,6 +80,13 @@ export type IuiImageSource =
   | CanvasImageSource
   | string;
 
+export interface IuiImagePiece {
+  /** Placement of the box. */
+  matrix: IuiMatrix;
+  /** Outline in the coordinates around the box. */
+  within: IuiPath;
+}
+
 export type IuiMaskMode = "alpha" | "inverse-alpha" | "luma" | "inverse-luma";
 
 export interface IuiMask {
@@ -120,7 +127,8 @@ export interface IuiSurface {
   fill(path: IuiPath, paint: IuiPaint, rule?: IuiFillRule): void;
   stroke(path: IuiPath, stroke: IuiStroke): void;
   text(run: IuiTextRun): void;
-  image(source: IuiImageSource, box: IuiBox): void;
+  /** `piece` places the picture on its own and shows only what lies within an outline. */
+  image(source: IuiImageSource, box: IuiBox, piece?: IuiImagePiece): void;
 }
 
 export function iuiCssFont({ family, size, weight = 400, italic = false }: IuiFont): string {

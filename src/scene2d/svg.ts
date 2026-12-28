@@ -2,13 +2,14 @@ import { iuiPngAddress } from "../export/png.ts";
 import { iuiFormatColor, iuiTryParseColor } from "../core/color.ts";
 import { IuiError } from "../core/errors.ts";
 import { iuiRound } from "../core/math.ts";
-import type { IuiBox, IuiMatrix } from "../core/matrix.ts";
+import { type IuiBox, type IuiMatrix, iuiMatrixMultiply } from "../core/matrix.ts";
 import type { IuiPath } from "../vector/path.ts";
 import { type IuiFilter, iuiActiveFilters } from "./filter.ts";
 import {
   type IuiAccess,
   type IuiFillRule,
   type IuiGroupState,
+  type IuiImagePiece,
   type IuiImageSource,
   type IuiPaint,
   type IuiStroke,
@@ -70,6 +71,9 @@ export class IuiSvgSurface implements IuiSurface {
   #zooms = [1];
   #focus: ((access: IuiAccess) => string) | undefined;
   #described = false;
+  #images = new Map<IuiImageSource, string>();
+  /** Ids of pictures that are shown in pieces. */
+  #pieces = new Map<string, string>();
 
   /**
    * `prefix` keeps ids apart when a page holds several drawings. `focus` makes nodes reachable
@@ -181,12 +185,23 @@ export class IuiSvgSurface implements IuiSurface {
     this.#current.children.push(node("text", attributes, [run.text]));
   }
 
-  image(source: IuiImageSource, box: IuiBox): void {
-    const href = imageAddress(source);
+  image(source: IuiImageSource, box: IuiBox, piece?: IuiImagePiece): void {
+    const href = this.#images.get(source) ?? imageAddress(source);
+    this.#images.set(source, href);
     if (!href || !isSafeImage(href)) return;
-    this.#current.children.push(
-      node("image", { href, x: box.x, y: box.y, width: box.width, height: box.height, preserveAspectRatio: "none" }),
-    );
+    if (!piece) {
+      this.#current.children.push(node("image", { href, x: box.x, y: box.y, width: box.width, height: box.height, preserveAspectRatio: "none" }));
+      return;
+    }
+    // Written down once with sides of one, however many pieces are shown.
+    let id = this.#pieces.get(href);
+    if (id === undefined) {
+      id = this.#define(node("image", { href, width: 1, height: 1, preserveAspectRatio: "none" })).slice(5, -1);
+      this.#pieces.set(href, id);
+    }
+    const placed = iuiMatrixMultiply(piece.matrix, [box.width, 0, 0, box.height, box.x, box.y]);
+    const cut = this.#define(node("clipPath", {}, [node("path", { d: this.#data(piece.within) || "M0 0" })]));
+    this.#current.children.push(node("g", { "clip-path": cut }, [node("use", { href: `#${id}`, transform: matrixText(placed) })]));
   }
 
   /** The finished drawing. */

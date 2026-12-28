@@ -16,6 +16,7 @@ import {
   type IuiFillRule,
   type IuiFont,
   type IuiGroupState,
+  type IuiImagePiece,
   type IuiImageSource,
   type IuiPaint,
   type IuiStroke,
@@ -204,19 +205,21 @@ export class IuiRasterSurface implements IuiSurface {
     this.fill(outline.transform([1, 0, 0, 1, run.x, run.y]), run.paint);
   }
 
-  image(source: IuiImageSource, box: IuiBox): void {
+  image(source: IuiImageSource, box: IuiBox, piece?: IuiImagePiece): void {
     if (typeof source === "string" || !("data" in source) || !(source.data instanceof Uint8ClampedArray)) {
       this.skipped.add("image");
       return;
     }
     const { width, height, data } = source;
     if (!(width > 0 && height > 0 && box.width > 0 && box.height > 0)) return;
-    const back = iuiMatrixInvert(iuiMatrixMultiply(this.#matrix, [box.width / width, 0, 0, box.height / height, box.x, box.y]));
+    const placed = piece ? iuiMatrixMultiply(this.#matrix, piece.matrix) : this.#matrix;
+    const back = iuiMatrixInvert(iuiMatrixMultiply(placed, [box.width / width, 0, 0, box.height / height, box.x, box.y]));
     if (!back) return;
     const [right, bottom] = [box.x + box.width, box.y + box.height];
     const corners = ([[box.x, box.y], [right, box.y], [right, bottom], [box.x, bottom]] as const).map(([x, y]) => iuiMatrixApply(this.#matrix, { x, y }));
+    const rings = piece ? piece.within.transform(this.#matrix).flatten(FLATNESS) : [corners];
     const texel = new Float32Array(4);
-    this.#scan([corners], "nonzero", (at, coverage) => {
+    this.#scan(rings, "nonzero", (at, coverage) => {
       const spot = iuiMatrixApply(back, { x: (at % this.width) + 0.5, y: Math.floor(at / this.width) + 0.5 });
       sample(data, width, height, spot.x - 0.5, spot.y - 0.5, texel);
       this.#put(at, coverage, texel[0]!, texel[1]!, texel[2]!, texel[3]!);
