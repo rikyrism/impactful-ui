@@ -7,6 +7,7 @@ import { type IuiReadable, type IuiSignal, iuiEffect, iuiSignal } from "../core/
 import { iuiMotionGuard } from "../craft/preference.ts";
 import { type IuiScrollOptions, type IuiVisibleOptions, iuiScrollLink, iuiWhenVisible } from "../dom/scroll.ts";
 import { type IuiMountOptions, IuiStage as Stage } from "../scene2d/stage.ts";
+import { type IuiSortableOptions, iuiMoveEntry, iuiSortable } from "../dom/sortable.ts";
 import { IuiTimeline, type IuiTimelineOptions } from "../timeline/timeline.ts";
 import { useClientLayoutEffect } from "./values.ts";
 
@@ -148,6 +149,37 @@ export function useIuiPresence<E extends HTMLElement>(open: boolean, leave: (ele
     };
   }, [open, isMounted]);
   return { isMounted: isMounted || open, ref };
+}
+
+/**
+ * Lets people sort a list that React draws. Put `ref` on the element around the entries, give
+ * every entry a `key`, and keep the new order: `const { ref } = useIuiSortable(tasks, setTasks)`.
+ */
+export function useIuiSortable<T, E extends HTMLElement = HTMLElement>(
+  list: readonly T[],
+  onChange: (list: T[]) => void,
+  options: Omit<IuiSortableOptions, "controlled" | "onSort"> = {},
+): { ref: RefObject<E | null> } {
+  const ref = useRef<E | null>(null);
+  const latest = useRef({ list, onChange, options });
+  useClientLayoutEffect(() => {
+    latest.current = { list, onChange, options };
+  });
+  const { items, handle } = options;
+  useIuiScope(() => {
+    if (!ref.current) return;
+    const { name, say, onGrab, ...rest } = latest.current.options;
+    iuiSortable(ref.current, {
+      ...rest,
+      // Looked up on every call, so that they never see old data.
+      ...(name ? { name: (item: HTMLElement) => latest.current.options.name!(item) } : {}),
+      ...(say ? { say: (event: Parameters<typeof say>[0]) => latest.current.options.say!(event) } : {}),
+      ...(onGrab ? { onGrab: (item: HTMLElement) => latest.current.options.onGrab?.(item) } : {}),
+      controlled: true,
+      onSort: ({ from, to }) => latest.current.onChange(iuiMoveEntry(latest.current.list, from, to)),
+    });
+  }, [items, handle]);
+  return { ref };
 }
 
 export interface IuiStageProps extends IuiMountOptions {

@@ -972,6 +972,66 @@ check("named states move everything inside, one after the other, and can turn ro
   root.unmount();
 });
 
+check("named states also suit late, empty and calm elements", async () => {
+  const container = room();
+  let change: (next: { state: string; count: number }) => void = () => {};
+  const states: r.IuiMotionStates = { open: (index) => ({ to: { x: index * 10 } }), closed: { to: { x: 0 } } };
+  function List() {
+    const [{ state, count }, set] = useState({ state: "open", count: 2 });
+    change = set;
+    return h(r.IuiMotion as never, { id: "list", state, goneIn: "closed" } as never, Array.from({ length: count }, (_, key) => h(r.IuiMotion as never, { key, className: "row", states } as never)));
+  }
+  const root = createRoot(container);
+  root.render(h(List));
+  const places = () => [...container.querySelectorAll(".row")].map((element) => new DOMMatrix(getComputedStyle(element).transform).e);
+  await until(() => places().length === 2, "rows");
+  equal(places(), [0, 10]);
+  change({ state: "open", count: 3 });
+  await until(() => places().length === 3, "a late row");
+  equal(places(), [0, 10, 20], "late row");
+  change({ state: "closed", count: 0 });
+  await until(() => container.querySelector("#list") === null, "leaving without any motion");
+  root.unmount();
+});
+
+check("a worker of the browser exports with fonts", async () => {
+  const { port1, port2 } = new MessageChannel();
+  const stop = iui.iuiServeExports({ word: () => { const stage = new iui.IuiStage({ width: 60, height: 30, background: "#ffffff" }); const text = new iui.IuiText({ x: 5, y: 20, text: "Word", size: 20 }); stage.add(text); return { stage, timeline: new iui.IuiTimeline().to(text, { x: 10 }, { duration: 100 }) }; } }, port1);
+  const [frame] = await iui.iuiAskExport(port2, { scene: "word", format: "pixels", options: { fps: 10, renderer: "canvas", scale: 2 } });
+  equal([frame!.width, frame!.height], [120, 60]);
+  equal(frame!.data.some((value, i) => i % 4 === 0 && value < 80), true, "letters");
+  stop();
+  port1.close();
+  port2.close();
+});
+
+check("react keeps the order that people sort a list into", async () => {
+  const container = room();
+  let order: string[] = [];
+  function Tasks() {
+    const [tasks, setTasks] = useState(["a", "b", "c"]);
+    order = tasks;
+    const { ref } = r.useIuiSortable<string, HTMLUListElement>(tasks, setTasks);
+    return h("ul", { ref }, tasks.map((task) => h("li", { key: task }, task)));
+  }
+  const root = createRoot(container);
+  root.render(h(StrictMode, null, h(Tasks)));
+  await until(() => container.querySelector("li[tabindex]") !== null, "sorting");
+  const press = async (key: string) => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    await frames(2);
+  };
+  for (const expected of ["bac", "bca"]) {
+    [...container.querySelectorAll("li")].find((item) => item.textContent === "a")!.focus();
+    await press(" ");
+    await press("ArrowDown");
+    await press(" ");
+    await until(() => order.join("") === expected, expected);
+    equal(container.querySelector("ul")!.textContent, expected, "on the page");
+  }
+  root.unmount();
+});
+
 check("server markup of named states is taken over", async () => {
   const Card = () => h(r.IuiMotion as never, { state: "in", initial: "out", id: "card", states: { in: { to: { y: 0, opacity: 1 }, timing: { duration: 40 } }, out: { to: { y: 24, opacity: 0 } } } } as never, "Hi");
   const html = renderToString(h(Card));

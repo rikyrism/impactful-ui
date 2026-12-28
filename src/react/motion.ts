@@ -72,13 +72,14 @@ const inOrder = (knots: Iterable<Knot>): Knot[] =>
 
 /** Gives elements whose look depends on their place the right one, which is not known while rendering. */
 function settle(knot: Knot): void {
+  knot.isSettled = true;
   inOrder(knot.inner).forEach((child, i) => {
-    if (!child.isSettled && typeof child.states[child.shown ?? ""] === "function") {
+    const isNew = !child.isSettled;
+    settle(child);
+    if (isNew && typeof child.states[child.shown ?? ""] === "function") {
       const state = stateOf(child, child.shown, i);
       if (state) new IuiTimeline().set(child.element, { ...state.to }).finish().stop();
     }
-    child.isSettled = true;
-    settle(child);
   });
 }
 
@@ -153,6 +154,7 @@ function MotionElement(props: IuiMotionProps & { leave: () => void }): ReactElem
   useClientLayoutEffect(() => {
     if (!parent) return;
     parent.inner.add(knot);
+    if (parent.isSettled) settle(parent);
     return () => void parent.inner.delete(knot);
   }, [parent, knot]);
 
