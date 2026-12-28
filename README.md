@@ -34,6 +34,8 @@
 
 ## What you get
 
+Everything here is for building websites and web apps. It is not a set of finished buttons and dialogs: you or your agent write the page, and this brings the motion, the theme, the graphics and the checks.
+
 | | |
 | --- | --- |
 | **Springs and timelines** | Movement that can be interrupted, reversed, scrubbed and tied to scrolling |
@@ -155,6 +157,7 @@ As a plugin in Claude Code, every part also has its own command. Type `/impactfu
 | `/impactful-ui:craft` | Make a readable theme, and check type, spacing, states and copy |
 | `/impactful-ui:export` | Turn a scene into a GIF, PNG frames or a sprite sheet |
 | `/impactful-ui:math-anim` | Plot functions and animate graphs, formulas and algebra |
+| `/impactful-ui:page` | Build a web page from the brief to the finished, checked result |
 | `/impactful-ui:physics` | Tune springs, throws and dragging, or get a CSS easing |
 | `/impactful-ui:scene2d` | Draw and animate a scene on canvas or as SVG |
 | `/impactful-ui:spatial3d` | Place things in 3D space with cameras, solids and layouts |
@@ -271,6 +274,7 @@ export function Menu({ open, entries }: { open: boolean; entries: string[] }) {
 ## Command line
 
 ```sh
+npx impactful-ui page start --out my-site --name "My site"
 npx impactful-ui audit src
 npx impactful-ui craft theme --accent "#0f766e" --out theme.css
 npx impactful-ui physics spring snappy
@@ -294,7 +298,7 @@ Add `--json` to any command. The audit also writes SARIF and annotations for Git
 
 ## Limits
 
-- This is version 0.2. Names can still change, see [the changelog](CHANGELOG.md).
+- This is version 0.3. Names can still change, see [the changelog](CHANGELOG.md).
 - Without a browser, text and pictures from addresses are not drawn. The tools say so when it happens.
 - JSON clips play without scripts, 3D layers and the rarer effects. `IuiVectorClip` lists what it leaves out.
 - The audit reads code and does not open pages. It stays silent when it cannot be sure.
