@@ -213,6 +213,88 @@ test("text draws from letter shapes and aligns", () => {
   assert.match(plain.toSvg(), /font-weight="700"/);
 });
 
+const block = { c: true, v: [[0, 0], [50, 0], [50, -50], [0, -50]], i: Array(4).fill([0, 0]), o: Array(4).fill([0, 0]) };
+const letters = {
+  chars: ["A", "B", "C", "D"].map((ch) => ({ ch, fFamily: "Demo", style: "Bold", w: 50, data: { shapes: [group([{ ty: "sh", ks: fixed(block) }])] } })),
+  fonts: { list: [{ fName: "Demo-Bold", fFamily: "Demo", fStyle: "Bold" }] },
+};
+const words = (t: string, a: unknown[], more: { p?: unknown; m?: unknown; masks?: unknown[]; j?: number } = {}) =>
+  file([{ ty: 5, ip: 0, op: 100, ks: place({ p: fixed([10, 20]) }), masksProperties: more.masks, t: { d: { k: [{ t: 0, s: { t, f: "Demo-Bold", s: 10, j: more.j ?? 0, fc: [1, 0, 0], lh: 12 } }] }, a, p: more.p, m: more.m } }], letters);
+
+test("letters move, fade and change colour one after the other", () => {
+  const animator = (a: object, s: object) => ({ a, s: { t: 0, ...s } });
+  const half = render(words("ABCD", [animator({ o: fixed(0) }, { s: fixed(0), e: fixed(50) })]));
+  near(half.area, 50, 0.5);
+  near(half.x, 10 + 15, 0.1);
+  // The edge of the range goes through the second letter and takes half of it.
+  near(render(words("ABCD", [animator({ o: fixed(0) }, { s: fixed(0), e: fixed(37.5) })])).area, 62.5, 0.7);
+  near(render(words("ABCD", [animator({ o: fixed(0) }, { s: moving([0, 0], [100, 100]) })]), 50).area, 50, 0.7);
+  const index = render(words("ABCD", [animator({ fc: fixed([0, 0, 1]) }, { r: 2, s: fixed(1), e: fixed(2) })]));
+  assert.deepEqual([index.at(12, 17), index.at(17, 17), index.at(22, 17)], [[255, 0, 0, 255], [0, 0, 255, 255], [255, 0, 0, 255]]);
+  // By words, without counting the gap between them.
+  const word = render(words("AB CD", [animator({ p: fixed([0, 10]) }, { b: 3, r: 2, s: fixed(1), e: fixed(2) })]));
+  near(word.y, 17.5 + 5, 0.1);
+  near(render(words("AB", [animator({ s: fixed([200, 200]) }, {})])).area, 150, 1.5);
+  near(render(words("AB", [animator({ s: fixed([200, 200]) }, {})], { m: { g: 4, a: fixed([0, 0]) } })).area, 200, 1);
+  near(render(words("AB", [animator({ t: fixed(500) }, {})])).x, (12.5 + 22.5) / 2, 0.1);
+  near(render(words("AB", [animator({ t: fixed(500) }, {})], { j: 2 })).x, 10 - 2.5, 3);
+  const ramp = (sh: number) => render(words("ABCD", [animator({ o: fixed(0) }, { sh })]));
+  near(ramp(2).area, 50, 0.7);
+  assert.ok(ramp(2).x < 20 && ramp(3).x > 20);
+  // Mixed up, but always the same.
+  const mixed = () => render(words("ABCD", [animator({ o: fixed(0) }, { rn: 1, e: fixed(50) })])).x;
+  assert.equal(mixed(), mixed());
+  assert.deepEqual(half.clip.warnings, []);
+});
+
+test("text follows a line", () => {
+  const line = (v: number[][]) => ({ mode: "n", pt: fixed({ c: false, v, i: v.map(() => [0, 0]), o: v.map(() => [0, 0]) }) });
+  const down = render(words("AB", [], { p: { m: 0, f: fixed(0), l: fixed(0), r: fixed(0), p: fixed(1), a: fixed(0) }, masks: [line([[0, -15], [0, 15]])] }));
+  near(down.area, 50, 0.5);
+  near(down.x, 12.5, 0.1);
+  near(down.y, 10, 0.1);
+  const upright = render(words("AB", [], { p: { m: 0, p: fixed(0), f: fixed(4) }, masks: [line([[0, -15], [0, 15]])] }));
+  near(upright.x, 10, 0.1);
+  near(upright.y, 11.5, 0.2);
+  const wide = render(words("AB", [], { p: { m: 0, a: fixed(1) }, masks: [line([[0, 0], [20, 0]])] }));
+  near(wide.x, 20, 0.1);
+});
+
+test("effects blur, shade, tint and fill a layer", () => {
+  const effect = (ty: number, ...values: unknown[]) => ({ ty, en: 1, ef: values.map((v) => ({ v: fixed(v) })) });
+  const box = (...ef: unknown[]) => render(file([{ ty: 1, sw: 10, sh: 10, sc: "#f00", ip: 0, op: 100, ks: place({ p: fixed([10, 10]) }), ef }]));
+  const blurred = box(effect(29, 5, 1, 0));
+  near(blurred.area, 100, 1);
+  assert.ok(blurred.at(8, 15)[3]! > 5 && blurred.at(15, 8)[3]! > 5);
+  const sideways = box(effect(29, 5, 2, 0));
+  assert.ok(sideways.at(8, 15)[3]! > 5 && sideways.at(15, 8)[3] === 0);
+  const shadow = box(effect(25, [0, 0, 1], 255, 90, 15, 0));
+  assert.deepEqual([shadow.at(15, 15), shadow.at(30, 15)], [[255, 0, 0, 255], [0, 0, 255, 255]]);
+  assert.deepEqual(box(effect(21, 0, 0, [0, 1, 0], 0, 0, 0, 1)).at(15, 15), [0, 255, 0, 255]);
+  near(box(effect(21, 0, 0, [0, 1, 0], 0, 0, 0, 0.5)).area, 50, 0.5);
+  assert.deepEqual(box(effect(20, [0, 0, 0], [0, 0, 1], 100)).at(15, 15).map((value) => Math.round(value / 10)), [0, 0, 5, 26]);
+  assert.deepEqual(box({ ...effect(29, 9), en: 0 }).at(8, 15), [0, 0, 0, 0]);
+  assert.deepEqual([...box(effect(24, 1)).clip.warnings], ["the levels effect is not shown"]);
+  assert.deepEqual([...box(effect(5, 1)).clip.warnings], []);
+});
+
+test("masks grow and shapes are merged", () => {
+  const square = { mode: "a", o: fixed(100), pt: fixed({ ...block, v: [[10, 10], [20, 10], [20, 20], [10, 20]] }) };
+  const masked = (x: number) => render(file([{ ty: 1, sw: 40, sh: 40, sc: "#f00", ip: 0, op: 100, ks: place(), masksProperties: [{ ...square, x: fixed(x) }] }]));
+  near(masked(5).area, 100 + 4 * 50 + Math.PI * 25, 1);
+  near(masked(-2).area, 36, 0.5);
+  near(masked(-9).area || 0, 0, 0.1);
+  assert.deepEqual(masked(3).clip.warnings, []);
+  const merged = (mm: number) => render(file([shapes([rect(15, 20, 20, 10), rect(25, 20, 20, 10), { ty: "mm", mm }, fill()])]));
+  near(merged(2).area, 300, 0.5);
+  near(merged(3).area, 100, 0.5);
+  // The lower one stays.
+  near(merged(3).x, 30, 0.1);
+  near(merged(4).area, 100, 0.5);
+  near(merged(5).area, 200, 0.5);
+  near(render(file([shapes([rect(20, 20, 10, 10), { ty: "op", a: fixed(5), lj: 1, ml: fixed(4) }, fill()])])).area, 400, 0.5);
+});
+
 test("missing pictures are listed and can be supplied", () => {
   const source = file([{ ty: 2, refId: "img", ip: 0, op: 100, ks: place() }], { assets: [{ id: "img", w: 2, h: 2, u: "pics/", p: "a.png" }] });
   assert.deepEqual(render(source).clip.images, [{ id: "img", address: "pics/a.png", width: 2, height: 2 }]);
