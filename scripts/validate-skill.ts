@@ -40,6 +40,8 @@ if (plugin.skills !== "./" || market.plugins[0]?.source !== "./") report("plugin
 for (const name of COMMAND_FILES) {
   const line = /^---\ndescription: (.+)\n/.exec(read(`commands/${name}.md`))?.[1] ?? "";
   if (line.length < 20 || line.length > 80) report(`commands/${name}.md`, "needs a description of 20 to 80 characters");
+  if (/: |^["'\[{>|*&!%@`]| #/.test(line)) report(`commands/${name}.md`, "has a description that strict readers cannot parse");
+  if (!read("README.md").includes(`| \`/impactful-ui:${name}\` | ${line} |`)) report("README.md", `does not list ${name} with its description`);
 }
 for (const [, path = ""] of read("agents/openai.yaml").matchAll(/"(\.\/[^"]+)"/g)) if (!existsSync(path)) report("agents/openai.yaml", `points to ${path}, which does not exist`);
 

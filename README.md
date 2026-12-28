@@ -61,7 +61,7 @@ As a plugin in Claude Code, each part also has a command of its own. Type `/impa
 | `/impactful-ui:physics` | Tune springs, throws and dragging, or get a CSS easing |
 | `/impactful-ui:scene2d` | Draw and animate a scene on canvas or as SVG |
 | `/impactful-ui:spatial3d` | Place things in 3D space with cameras, solids and layouts |
-| `/impactful-ui:timeline` | Put motion in order: sequences, stagger, scroll and layout moves |
+| `/impactful-ui:timeline` | Put motion in order with sequences, stagger, scroll and layout moves |
 | `/impactful-ui:vector` | Measure, trim and morph SVG paths, or play JSON clips |
 
 Added with `npx skills`, it is one command: `/impactful-ui` in Claude Code, `$impactful-ui` in Codex.

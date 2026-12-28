@@ -1,5 +1,5 @@
 ---
-description: Put motion in order: sequences, stagger, scroll and layout moves
+description: Put motion in order with sequences, stagger, scroll and layout moves
 argument-hint: "[page or component]"
 disable-model-invocation: true
 ---
