@@ -4,21 +4,13 @@ import { createServer } from "node:http";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
+import { findChrome } from "./chrome.ts";
 
 /**
  * Runs the checks in tests/browser inside a real browser without a window. Uses an
  * installed Chrome or Chromium; CHROME_PATH points to another one.
  */
-const CANDIDATES = [
-  process.env.CHROME_PATH,
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/Applications/Chromium.app/Contents/MacOS/Chromium",
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium",
-  "/usr/bin/chromium-browser",
-  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-];
-const browser = CANDIDATES.find((path) => path && existsSync(path));
+const browser = findChrome();
 if (!browser) {
   console.error("no Chrome found; set CHROME_PATH");
   process.exit(1);
