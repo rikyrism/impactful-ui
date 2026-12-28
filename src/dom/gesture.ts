@@ -49,6 +49,8 @@ export interface IuiPanOptions {
   threshold?: number;
   /** Leaves the other direction to the page, so that it can still scroll. */
   axis?: "x" | "y";
+  /** A finger has to rest this long in ms before it counts, so that the page still scrolls. Mice are not affected. */
+  hold?: number;
   onDown?: (event: PointerEvent) => void;
   /** The pointer was let go without having moved. */
   onTap?: (event: PointerEvent) => void;
@@ -62,12 +64,12 @@ export interface IuiPanOptions {
 
 /** Follows one pointer from press to release, wherever it goes. */
 export function iuiOnPan(element: HTMLElement | SVGElement, options: IuiPanOptions): () => void {
-  const { threshold = 3, axis } = options;
+  const { threshold = 3, axis, hold = 0 } = options;
   const page = element.ownerDocument.defaultView!;
   let release: (() => void) | null = null;
   let stopped = false;
   const touchAction = element.style.touchAction;
-  element.style.touchAction = axis === "x" ? "pan-y" : axis === "y" ? "pan-x" : "none";
+  if (hold === 0) element.style.touchAction = axis === "x" ? "pan-y" : axis === "y" ? "pan-x" : "none";
   const down = (raw: Event) => {
     const press = raw as PointerEvent;
     if (release || press.button !== 0 || !press.isPrimary) return;
@@ -77,6 +79,15 @@ export function iuiOnPan(element: HTMLElement | SVGElement, options: IuiPanOptio
     const speed = { x: new IuiVelocityTracker(), y: new IuiVelocityTracker() };
     let active = false;
     let strayed = false;
+    let ready = hold === 0 || press.pointerType !== "touch";
+    const timer = ready
+      ? undefined
+      : page.setTimeout(() => {
+          if (strayed || !release) return;
+          ready = true;
+          active = true;
+          options.onStart?.(latest);
+        }, hold);
     const track = (event: PointerEvent): IuiPan => {
       speed.x.add(event.timeStamp, event.clientX);
       speed.y.add(event.timeStamp, event.clientY);
@@ -88,16 +99,16 @@ export function iuiOnPan(element: HTMLElement | SVGElement, options: IuiPanOptio
         event,
       };
     };
-    track(press);
+    let latest = track(press);
     options.onDown?.(press);
     if (stopped) return;
     const move = (event: PointerEvent) => {
       if (event.pointerId !== press.pointerId) return;
-      const pan = track(event);
+      const pan = (latest = track(event));
       if (!active) {
         const far = axis ? Math.abs(pan.offset[axis]) : Math.hypot(pan.offset.x, pan.offset.y);
-        strayed ||= Math.hypot(pan.offset.x, pan.offset.y) >= threshold;
-        if (far < threshold) return;
+        strayed ||= Math.hypot(pan.offset.x, pan.offset.y) >= (ready ? threshold : 8);
+        if (far < threshold || !ready) return;
         active = true;
         options.onStart?.(pan);
         if (stopped) return;
@@ -120,12 +131,19 @@ export function iuiOnPan(element: HTMLElement | SVGElement, options: IuiPanOptio
       options.onEnd?.(track(event), event.type === "pointercancel");
     };
     const noDrag = (event: Event) => event.preventDefault();
+    // Once it is held, the finger moves the element and not the page.
+    const noScroll = (event: Event) => {
+      if (hold > 0 && active && event.cancelable) event.preventDefault();
+    };
     page.addEventListener("pointermove", move, { capture: true, passive: true });
     page.addEventListener("pointerup", finish, { capture: true });
     page.addEventListener("pointercancel", finish, { capture: true });
     element.addEventListener("dragstart", noDrag);
+    element.addEventListener("touchmove", noScroll, { passive: false });
     release = () => {
       release = null;
+      page.clearTimeout(timer);
+      element.removeEventListener("touchmove", noScroll);
       page.removeEventListener("pointermove", move, { capture: true });
       page.removeEventListener("pointerup", finish, { capture: true });
       page.removeEventListener("pointercancel", finish, { capture: true });
