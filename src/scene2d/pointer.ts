@@ -1,7 +1,7 @@
 import { iuiClamp } from "../core/math.ts";
 import type { IuiPoint } from "../core/matrix.ts";
 import { IuiMover } from "../physics/mover.ts";
-import { type IuiBounds, iuiRubberBand } from "../physics/bounds.ts";
+import { type IuiBounds, iuiNormalizeBounds, iuiRubberBand } from "../physics/bounds.ts";
 import { IuiVelocityTracker } from "../physics/velocity.ts";
 import type { IuiScheduler } from "../core/scheduler.ts";
 import type { IuiNode } from "./node.ts";
@@ -63,11 +63,18 @@ export interface IuiPointerEvents {
   leave: IuiPointerEvent;
   /** The system took the pointer away. */
   cancel: IuiPointerEvent;
+  /** Reached with the keyboard. Only nodes with a label can be. */
+  focus: IuiPointerEvent;
+  blur: IuiPointerEvent;
+  /** A key was pressed while the node had the focus. Its `KeyboardEvent` is `event.input.source`. */
+  key: IuiPointerEvent;
 }
 
 interface PointerState {
   hovered: IuiNode[];
+  /** Node under the pointer when it went down, or `null` for the bare stage. */
   pressed: IuiNode | null;
+  isDown: boolean;
   captured: IuiNode | null;
   origin: IuiPoint;
   dragged: boolean;
@@ -109,30 +116,38 @@ export class IuiPointerRouter {
     return [...this.#pointers.values()].some((state) => state.captured !== null);
   }
 
+  /** Sends an event that comes from the keyboard. It counts as if it happened in the middle of the node. */
+  send(type: "click" | "focus" | "blur" | "key", node: IuiNode, source?: Event): void {
+    const box = node.worldBounds();
+    const at = box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : node.toWorld({ x: 0, y: 0 });
+    this.#bubble(type, node, { id: -1, ...at, time: source?.timeStamp ?? 0, ...(source ? { source } : {}) });
+  }
+
   down(input: IuiPointerInput): void {
     const state = this.#state(input.id);
     const target = this.#hover(state, input);
     state.pressed = target;
+    state.isDown = true;
     state.origin = { x: input.x, y: input.y };
     state.dragged = false;
-    if (target) this.#bubble("down", target, input);
+    this.#bubble("down", target ?? this.#stage, input);
   }
 
   move(input: IuiPointerInput): void {
     const state = this.#state(input.id);
-    const target = state.captured ?? this.#hover(state, input);
-    if (target) this.#bubble("move", target, input);
+    // Where nothing lies, the stage itself is hit.
+    this.#bubble("move", state.captured ?? this.#hover(state, input) ?? this.#stage, input);
   }
 
   up(input: IuiPointerInput, options: { leaves?: boolean } = {}): void {
     const state = this.#state(input.id);
-    const { captured, pressed } = state;
+    const { captured, pressed, isDown: wasDown } = state;
     state.captured = null;
     state.pressed = null;
+    state.isDown = false;
     const under = this.#hover(state, input);
-    const target = captured ?? under;
-    if (target) this.#bubble("up", target, input);
-    if (pressed && pressed === under && !state.dragged) this.#bubble("click", pressed, input);
+    this.#bubble("up", captured ?? under ?? this.#stage, input);
+    if (wasDown && pressed === under && !state.dragged) this.#bubble("click", pressed ?? this.#stage, input);
     // A finger does not hover once it has been lifted.
     if (options.leaves) this.leave(input);
   }
@@ -143,6 +158,7 @@ export class IuiPointerRouter {
     const target = state.captured ?? state.pressed;
     state.captured = null;
     state.pressed = null;
+    state.isDown = false;
     if (target) this.#bubble("cancel", target, input);
     this.leave(input);
   }
@@ -158,7 +174,7 @@ export class IuiPointerRouter {
   #state(id: number): PointerState {
     let state = this.#pointers.get(id);
     if (!state) {
-      state = { hovered: [], pressed: null, captured: null, origin: { x: 0, y: 0 }, dragged: false };
+      state = { hovered: [], pressed: null, isDown: false, captured: null, origin: { x: 0, y: 0 }, dragged: false };
       this.#pointers.set(id, state);
     }
     return state;
@@ -272,6 +288,22 @@ export function iuiDraggable(node: IuiNode, stage: IuiStage, options: IuiDragOpt
     }),
     node.on("up", release),
     node.on("cancel", release),
+    node.on("key", (event) => {
+      const source = event.input.source as KeyboardEvent | undefined;
+      const steps: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+      const step = source && steps[source.key];
+      if (!step || held) return;
+      const far = source.shiftKey ? 1 : 10;
+      const next = { x: node.x + step[0] * far, y: node.y + step[1] * far };
+      for (const name of axes) {
+        const { min, max } = iuiNormalizeBounds(bounds[name]);
+        movers[name].stop();
+        node[name] = iuiClamp(next[name], min, max);
+      }
+      source.preventDefault();
+      options.onMove?.(node);
+      options.onEnd?.(node);
+    }),
   );
   return () => {
     held = null;

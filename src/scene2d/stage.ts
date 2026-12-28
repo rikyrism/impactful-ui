@@ -4,11 +4,12 @@ import { iuiClamp } from "../core/math.ts";
 import { type IuiPoint, iuiMatrixApply, iuiMatrixInvert } from "../core/matrix.ts";
 import { type IuiScheduler, iuiDefaultScheduler } from "../core/scheduler.ts";
 import { iuiOwn } from "../core/scope.ts";
+import { listenToSvg, mirrorCanvas } from "./access.ts";
 import { IuiCanvasSurface, type IuiContext2D } from "./canvas.ts";
 import { IuiGroup, type IuiNode } from "./node.ts";
 import { type IuiPointerInput, IuiPointerRouter } from "./pointer.ts";
 import { type IuiPixels, type IuiRasterOptions, IuiRasterSurface } from "./raster.ts";
-import type { IuiSurface } from "./surface.ts";
+import type { IuiAccess, IuiSurface } from "./surface.ts";
 import { type IuiSvgNode, IuiSvgSurface, iuiPatchSvg, iuiSvgToString } from "./svg.ts";
 
 export interface IuiStageOptions {
@@ -41,7 +42,8 @@ export class IuiStage extends IuiGroup {
   #label: string | undefined;
   #scheduler: IuiScheduler | undefined;
   #cancelRedraw: (() => void) | null = null;
-  #mounted: { render(): void; unmount(): void } | null = null;
+  #mounted: { element: HTMLCanvasElement | SVGSVGElement; render(): void; unmount(): void } | null = null;
+  #attached = new Map<(element: HTMLCanvasElement | SVGSVGElement) => void | (() => void), void | (() => void)>();
 
   constructor(options: IuiStageOptions) {
     super();
@@ -112,7 +114,10 @@ export class IuiStage extends IuiGroup {
   }
 
   toSvgNode(): IuiSvgNode {
-    const surface = new IuiSvgSurface(`iui${this.#id}`);
+    return this.#describe(new IuiSvgSurface(`iui${this.#id}`));
+  }
+
+  #describe(surface: IuiSvgSurface): IuiSvgNode {
     this.render(surface);
     return surface.toNode(this.width, this.height, {
       ...(this.#label ? { title: this.#label } : {}),
@@ -133,15 +138,48 @@ export class IuiStage extends IuiGroup {
     view.element.style.display = "block";
     const stopPointer = options.pointer === false ? () => {} : this.#listen(view.element);
     this.#mounted = {
+      element: view.element,
       render: view.render,
       unmount: () => {
+        for (const [run, end] of this.#attached) {
+          end?.();
+          this.#attached.set(run, undefined);
+        }
         stopPointer();
         view.stop();
         view.element.remove();
       },
     };
     view.render();
+    for (const run of [...this.#attached.keys()]) this.#attached.set(run, run(view.element));
     return this;
+  }
+
+  /** The canvas or SVG on the page while the stage is mounted. */
+  get element(): HTMLCanvasElement | SVGSVGElement | null {
+    return this.#mounted?.element ?? null;
+  }
+
+  /**
+   * Calls `run` with the element on the page, now or as soon as there is one, and again after
+   * every later mount. What it returns runs when the stage is unmounted.
+   */
+  onMount(run: (element: HTMLCanvasElement | SVGSVGElement) => void | (() => void)): () => void {
+    // Wrapped, so that a function added twice is kept twice.
+    const entry = (element: HTMLCanvasElement | SVGSVGElement) => run(element);
+    this.#attached.set(entry, this.element ? entry(this.element) : undefined);
+    return () => {
+      const end = this.#attached.get(entry);
+      this.#attached.delete(entry);
+      end?.();
+    };
+  }
+
+  /** Turns a place in the page's window, such as that of a mouse event, into scene coordinates. */
+  fromPage(at: IuiPoint): IuiPoint | null {
+    const box = this.element?.getBoundingClientRect();
+    if (!box) return null;
+    return { x: ((at.x - box.left) / (box.width || 1)) * this.width, y: ((at.y - box.top) / (box.height || 1)) * this.height };
   }
 
   unmount(): void {
@@ -172,7 +210,20 @@ export class IuiStage extends IuiGroup {
   #mountSvg(container: HTMLElement) {
     const element = container.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "svg");
     container.appendChild(element);
-    return { element, render: () => iuiPatchSvg(element, this.toSvgNode()), stop: () => {} };
+    const keys = new Map<string, IuiNode>();
+    const names = new WeakMap<object, string>();
+    let count = 0;
+    const focus = ({ node }: IuiAccess) => {
+      let name = names.get(node);
+      if (name === undefined) names.set(node, (name = `n${++count}`));
+      keys.set(name, node as IuiNode);
+      return name;
+    };
+    const render = () => {
+      keys.clear();
+      iuiPatchSvg(element, this.#describe(new IuiSvgSurface(`iui${this.#id}`, { focus })));
+    };
+    return { element, render, stop: listenToSvg(this, element, (key) => keys.get(key)) };
   }
 
   #mountCanvas(container: HTMLElement, options: IuiMountOptions) {
@@ -181,10 +232,10 @@ export class IuiStage extends IuiGroup {
     const context = element.getContext("2d");
     if (!context) throw new IuiError("unsupported", "the browser gave no 2d canvas context");
     if (this.#label) {
-      element.setAttribute("role", "img");
       element.setAttribute("aria-label", this.#label);
     }
     container.appendChild(element);
+    const mirror = mirrorCanvas(this, element, this.#label);
     const render = () => {
       const shown = options.fit === "none" ? this.width : element.clientWidth || this.width;
       const ratio = iuiClamp(page.devicePixelRatio || 1, 1, options.maxRatio ?? 3);
@@ -197,6 +248,8 @@ export class IuiStage extends IuiGroup {
         if (options.fit === "none") Object.assign(element.style, { width: `${this.width}px`, height: `${this.height}px` });
       } else context.clearRect(0, 0, width, height);
       this.renderToContext(context, scale);
+      mirror.sync();
+      mirror.paintFocus(context, scale);
     };
     const observer = typeof page.ResizeObserver === "function" ? new page.ResizeObserver(render) : null;
     observer?.observe(element);

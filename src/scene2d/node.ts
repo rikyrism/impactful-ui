@@ -15,7 +15,7 @@ import { type IuiImpact, IUI_VALUES, iuiAssignProps, iuiDefineProps } from "../c
 import type { IuiPath } from "../vector/path.ts";
 import { type IuiFilter, type IuiShadow, iuiParseFilter, iuiReadShadow } from "./filter.ts";
 import type { IuiPointerEvents } from "./pointer.ts";
-import { type IuiBlend, type IuiSurface, iuiWithGroup } from "./surface.ts";
+import { type IuiAccess, type IuiBlend, type IuiSurface, iuiWithGroup } from "./surface.ts";
 
 export interface IuiNodeOptions {
   name?: string;
@@ -38,6 +38,9 @@ export interface IuiNodeOptions {
   filter?: string;
   interactive?: boolean;
   cursor?: string;
+  label?: string;
+  role?: string;
+  aria?: Readonly<Record<string, string | number | boolean>> | null;
 }
 
 const NO_FILTERS: readonly IuiFilter[] = Object.freeze([]);
@@ -71,6 +74,15 @@ export abstract class IuiNode {
   /** Whether pointers can hit this node and its children. */
   declare interactive: boolean;
   declare cursor: string;
+  /**
+   * What this is, for people who cannot see it. With a label, a node on a mounted stage is
+   * announced by screen readers, and it takes the keyboard focus if it listens to `click` or `key`.
+   */
+  declare label: string;
+  /** ARIA role. Left empty, it is a button when it can be pressed and a picture otherwise. */
+  declare role: string;
+  /** States such as `{ checked: true }`, without the `aria-` in front. */
+  declare aria: Readonly<Record<string, string | number | boolean>> | null;
 
   name = "";
   readonly [IUI_VALUES]: Record<string, unknown> = {};
@@ -157,6 +169,19 @@ export abstract class IuiNode {
     return false;
   }
 
+  /** Whether someone listens to an event on this very node. */
+  listens(type: keyof IuiPointerEvents): boolean {
+    return (this.#events?.count(type) ?? 0) > 0;
+  }
+
+  /** How the node is described to people who do not see it, or `null` without a label. */
+  get access(): IuiAccess | null {
+    const { label, role, aria } = this;
+    if (label === "") return null;
+    const focusable = this.listens("click") || this.listens("key");
+    return { node: this, label, role: role || (focusable ? "button" : "img"), aria: aria ?? {}, focusable };
+  }
+
   /** Everything that `filter`, `blur` and `shadow` ask for, in the order in which it is applied. */
   get filters(): readonly IuiFilter[] {
     const { filter, blur, shadow } = this;
@@ -172,7 +197,7 @@ export abstract class IuiNode {
   draw(surface: IuiSurface): void {
     const { opacity, blend, clip } = this;
     if (!this.visible || opacity <= 0) return;
-    const state = { matrix: this.matrix, opacity, blend, clip: clip && { path: clip }, isolate: this.layers > 1, blends: this.blends, filters: this.filters };
+    const state = { matrix: this.matrix, opacity, blend, clip: clip && { path: clip }, isolate: this.layers > 1, blends: this.blends, filters: this.filters, ...(this.label === "" ? {} : { access: this.access }) };
     iuiWithGroup(surface, state, () => this.paint(surface));
   }
 
@@ -205,7 +230,10 @@ export abstract class IuiNode {
 
   on<K extends keyof IuiPointerEvents>(type: K, listener: (event: IuiPointerEvents[K]) => void): IuiUnsubscribe {
     this.#events ??= new IuiEmitter();
-    return this.#events.on(type, listener);
+    const stop = this.#events.on(type, listener);
+    // Whether it can be pressed is part of its description.
+    if (this.label !== "") this.changed("paint");
+    return stop;
   }
 
   emit<K extends keyof IuiPointerEvents>(type: K, event: IuiPointerEvents[K]): void {
@@ -233,6 +261,9 @@ iuiDefineProps(IuiNode, "paint", {
   filter: "",
   interactive: true,
   cursor: "",
+  label: "",
+  role: "",
+  aria: null,
 });
 
 export class IuiGroup extends IuiNode {

@@ -6,6 +6,7 @@ import type { IuiBox, IuiMatrix } from "../core/matrix.ts";
 import type { IuiPath } from "../vector/path.ts";
 import { type IuiFilter, iuiActiveFilters } from "./filter.ts";
 import {
+  type IuiAccess,
   type IuiFillRule,
   type IuiGroupState,
   type IuiImageSource,
@@ -25,6 +26,11 @@ export interface IuiSvgNode {
   tag: string;
   attributes: Record<string, string>;
   children: (IuiSvgNode | string)[];
+}
+
+/** States of a node as attributes. Names that are none are left out. */
+export function iuiAriaAttributes({ aria }: Pick<IuiAccess, "aria">): Record<string, string> {
+  return Object.fromEntries(Object.entries(aria).flatMap(([name, value]) => (/^[a-z]+$/.test(name) ? [[`aria-${name}`, String(value)]] : [])));
 }
 
 /** Rounded for the eye, but tiny values keep their first digits, since a group may enlarge them again. */
@@ -62,10 +68,16 @@ export class IuiSvgSurface implements IuiSurface {
   #current = this.#root;
   /** Enlargement at every level, which decides how exact path data has to be. */
   #zooms = [1];
+  #focus: ((access: IuiAccess) => string) | undefined;
+  #described = false;
 
-  /** `prefix` keeps ids apart when a page holds several drawings. */
-  constructor(prefix = "iui") {
+  /**
+   * `prefix` keeps ids apart when a page holds several drawings. `focus` makes nodes reachable
+   * by keyboard and gives each a name to be found by, which only makes sense on a live page.
+   */
+  constructor(prefix = "iui", options: { focus?: (access: IuiAccess) => string } = {}) {
     this.#prefix = prefix;
+    this.#focus = options.focus;
   }
 
   push(state: IuiGroupState): void {
@@ -73,6 +85,12 @@ export class IuiSvgSurface implements IuiSurface {
     const attributes: Attributes = {};
     if (opacity < 1) attributes.opacity = Math.max(0, opacity);
     if (blend !== "normal") attributes.style = `mix-blend-mode:${blend === "add" ? "plus-lighter" : blend}`;
+    if (state.access) {
+      const { access } = state;
+      this.#described = true;
+      Object.assign(attributes, { role: access.role, "aria-label": access.label }, iuiAriaAttributes(access));
+      if (this.#focus) Object.assign(attributes, { "data-iui-node": this.#focus(access) }, access.focusable ? { tabindex: "0" } : {});
+    }
     const outer = node("g", attributes);
     const inner = matrix ? node("g", { transform: matrixText(matrix) }) : outer;
     if (clip) {
@@ -184,7 +202,8 @@ export class IuiSvgSurface implements IuiSurface {
       height,
       viewBox: `0 0 ${iuiRound(width, 4)} ${iuiRound(height, 4)}`,
     };
-    if (options.title) attributes.role = "img";
+    // Whatever is inside a picture is left out by screen readers, so described content needs another role.
+    if (options.title || this.#described) attributes.role = this.#described ? "group" : "img";
     return node("svg", attributes, children);
   }
 
@@ -274,9 +293,9 @@ export function iuiPatchSvg(element: Element, wanted: IuiSvgNode): void {
 function patch(element: Element, wanted: IuiSvgNode, isRoot: boolean): void {
   for (const name of element.getAttributeNames()) {
     if (isRoot && name === "style") continue;
-    if (!(name in wanted.attributes) && !name.startsWith("data-") && name !== "class" && !name.startsWith("aria-")) {
-      element.removeAttribute(name);
-    }
+    // What the page has added stays. Descriptions below the root are ours, and must not outlive their node.
+    const isForeign = name === "class" || (name.startsWith("data-") && name !== "data-iui-node") || (isRoot && name.startsWith("aria-"));
+    if (!(name in wanted.attributes) && !isForeign) element.removeAttribute(name);
   }
   for (const [name, value] of Object.entries(wanted.attributes)) {
     if (name !== "xmlns" && element.getAttribute(name) !== value) element.setAttribute(name, value);

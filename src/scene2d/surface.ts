@@ -87,6 +87,16 @@ export interface IuiMask {
   draw(surface: IuiSurface): void;
 }
 
+/** Description of a node for screen readers and the keyboard. */
+export interface IuiAccess {
+  /** Whoever the description belongs to. */
+  node: object;
+  label: string;
+  role: string;
+  aria: Readonly<Record<string, string | number | boolean>>;
+  focusable: boolean;
+}
+
 export interface IuiGroupState {
   matrix?: IuiMatrix;
   opacity?: number;
@@ -99,6 +109,8 @@ export interface IuiGroupState {
   isolate?: boolean;
   /** Something inside is blended. A group that fades, clips or blends then keeps that blending to itself. */
   blends?: boolean;
+  /** Outputs that can describe their content, such as SVG, write this down. */
+  access?: IuiAccess | null;
 }
 
 /** What every output knows how to do. Shapes and players only ever talk to this. */
