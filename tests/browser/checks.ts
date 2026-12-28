@@ -648,6 +648,199 @@ check("an element attached to space twice comes back whole", () => {
   equal([text.parentElement === host, text.getAttribute("style")], [true, "color:red"], "place and style");
 });
 
+check("a text script plays, is heard once and leaves no trace", async () => {
+  const place = room("<p>Read <b>this</b></p>").firstElementChild as HTMLElement;
+  const before = place.innerHTML;
+  const bold = place.querySelector("b")!;
+  const timeline = iui.iuiPlayText(place, iui.iuiTyping("typed text", { speed: 200 }));
+  await frames(3);
+  equal(place.firstElementChild!.textContent, "typed text", "what is heard");
+  equal(place.lastElementChild!.getAttribute("aria-hidden"), "true");
+  await timeline.finished;
+  equal(place.lastElementChild!.firstChild!.textContent, "typed text", "end");
+  equal((place.querySelector("[data-iui-caret]") as HTMLElement).style.visibility, "hidden", "caret");
+  timeline.revert();
+  equal(place.innerHTML, before);
+  equal(place.querySelector("b") === bold, true, "the same nodes");
+});
+
+check("a marquee fills its frame, holds still under focus and comes back whole", async () => {
+  const place = room('<div style="width:300px"><a href="#" id="one">One</a><span>Two</span></div>').firstElementChild as HTMLElement;
+  const before = place.outerHTML;
+  const marquee = iui.iuiMarquee(place, { speed: 200, gap: 20 });
+  const belt = place.firstElementChild as HTMLElement;
+  equal(belt.offsetWidth >= 300 + (belt.firstElementChild as HTMLElement).offsetWidth, true, "covers");
+  equal(place.querySelectorAll("#one").length, 1, "ids");
+  equal([...belt.children].slice(1).every((copy) => (copy as HTMLElement).inert), true, "copies are inert");
+  const left = () => belt.getBoundingClientRect().left;
+  const start = left();
+  await wait(120);
+  equal(left() < start - 5, true, "moves");
+  marquee.speed = -200;
+  const turned = left();
+  await wait(60);
+  equal(left() > turned || left() < turned - 20, true, "runs back");
+  (place.querySelector("#one") as HTMLElement).focus();
+  await until(() => !marquee.isPlaying, "standing still for the focus");
+  (document.activeElement as HTMLElement).blur();
+  await until(() => marquee.isPlaying, "going on");
+  marquee.dispose();
+  equal(place.outerHTML, before);
+});
+
+check("page elements follow a line drawn in an svg", () => {
+  const place = room('<svg width="400" height="200" viewBox="0 0 200 100" style="position:absolute;left:30px;top:40px"><path id="line" d="M10 10H110V60" fill="none"/></svg><i id="dot" style="position:absolute;left:5px;top:5px;width:20px;height:10px"></i>');
+  const dot = place.querySelector("#dot") as HTMLElement;
+  const line = place.querySelector("#line") as unknown as SVGGeometryElement;
+  const timeline = new iui.IuiTimeline().to(iui.iuiAlong(dot, line), { progress: [0, 1] }, { duration: 100, ease: "linear" });
+  const middle = () => {
+    const box = dot.getBoundingClientRect();
+    return [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)];
+  };
+  timeline.seek(0.001);
+  equal(middle(), [50, 60], "start");
+  timeline.seek(100);
+  equal(middle(), [250, 160], "end");
+  timeline.revert();
+  equal(dot.style.transform, "");
+});
+
+check("native animations show the same as the timeline and end the same", async () => {
+  const place = room('<i class="n" style="display:block;width:20px;height:20px;transform:rotate(10deg)"></i><i class="n" style="display:block;width:20px;height:20px;opacity:0.5"></i>');
+  const items = [...place.querySelectorAll<HTMLElement>(".n")];
+  for (const item of items) item.setAttribute("style", item.style.cssText);
+  const before = place.innerHTML;
+  const properties = { x: [0, 80], opacity: 0.2, backgroundColor: ["#ff0000", "#0000ff"], scale: [1, { to: 2, duration: 40 }, 1] };
+  const options = { duration: 200, ease: "back-out", stagger: iui.iuiStagger(50) };
+  const look = () => items.map((item) => {
+    const { transform, opacity, backgroundColor } = getComputedStyle(item);
+    return [...transform.matchAll(/-?[\d.]+/g), ...opacity.matchAll(/[\d.]+/g), ...backgroundColor.matchAll(/[\d.]+/g)].map(Number);
+  }).flat();
+  const script = iui.iuiAnimate(items, properties, options).pause();
+  const expected = [50 / 3, 200 / 3, 400 / 3, 200, 250].map((time) => (script.seek(time), look()));
+  script.revert();
+  equal(place.innerHTML, before, "revert of the timeline");
+  const native = iui.iuiAnimateNative(items, properties, options);
+  native.pause();
+  [50 / 3, 200 / 3, 400 / 3, 200, 249.99].forEach((time, i) => {
+    native.time = time;
+    look().forEach((value, k) => near(value, expected[i]![k]!, 3, `value ${k} at ${time}`));
+  });
+  native.time = 200;
+  native.play();
+  equal(await native.finished, true);
+  look().forEach((value, k) => near(value, expected[4]![k]!, 0.01, `value ${k} at the end`));
+  equal(items.every((item) => item.getAnimations().length === 0), true, "layers are free again");
+  native.revert();
+  equal(place.innerHTML, before, "revert");
+  const loop = iui.iuiAnimateNative(items[0]!, { x: [0, 50] }, { duration: 100, repeat: Infinity, alternate: true });
+  equal(loop.duration, Infinity);
+  await frames(3);
+  equal(loop.isPlaying, true);
+  loop.stop().revert();
+  equal(place.innerHTML, before, "revert after stop");
+  // Starting values must not be read while the browser is already moving things.
+  const entrance = iui.iuiAnimateNative(items[1]!, { opacity: [0, 0.5] }, { duration: 60, delay: 40 });
+  await entrance.finished;
+  equal(getComputedStyle(items[1]!).opacity, "0.5");
+  entrance.revert();
+});
+
+const press = (target: Element, type: string, x: number, y: number, extra: PointerEventInit = {}) =>
+  target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, pointerType: "mouse", button: 0, clientX: x, clientY: y, ...extra }));
+
+check("a list is sorted by hand and by keyboard", async () => {
+  const place = room(`<ul style="margin:0;padding:0;list-style:none">${["a", "b", "c", "d"].map((name, i) => `<li id="${name}" style="height:${30 + i * 10}px;margin-bottom:4px">${name}</li>`).join("")}</ul>`);
+  const list = place.firstElementChild as HTMLElement;
+  const order = () => [...list.children].map((item) => item.id).join("");
+  const moves: string[] = [];
+  const sortable = iui.iuiSortable(list, { onSort: ({ from, to }) => void moves.push(`${from}>${to}`) });
+  const a = list.querySelector("#a") as HTMLElement;
+  press(a, "pointerdown", 20, 10);
+  press(a, "pointermove", 20, 20);
+  press(a, "pointermove", 20, 60);
+  equal(order(), "bacd", "one step");
+  near(a.getBoundingClientRect().top, 50, 1, "stays under the pointer");
+  press(a, "pointermove", 20, 170);
+  equal(order(), "bcda", "to the end");
+  near(a.getBoundingClientRect().top, 160, 1, "stays under the pointer");
+  press(a, "pointermove", 20, 60);
+  press(a, "pointerup", 20, 60);
+  equal(order(), "bacd", "dropped");
+  equal(moves, ["0>1"]);
+  await until(() => a.style.translate === "", "coming to rest");
+  equal(list.innerHTML.includes("style=\"\""), false, "no empty styles");
+  a.focus();
+  const key = (name: string) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+  key(" ");
+  key("ArrowDown");
+  equal(order(), "bcad");
+  equal(document.activeElement === a, true, "keeps the focus");
+  key("End");
+  key("Escape");
+  equal(order(), "bacd", "cancelled");
+  key(" ");
+  key("Home");
+  key(" ");
+  await frames(2);
+  equal(order(), "abcd");
+  equal(moves, ["0>1", "1>0"]);
+  equal(/a dropped in place 1 of 4/.test(document.body.textContent!), true, "is said aloud");
+  // Something that draws the list itself gets its old order back first.
+  sortable.dispose();
+  equal(a.hasAttribute("tabindex"), false);
+  let during = "";
+  const other = iui.iuiSortable(list, { controlled: true, onSort: () => void (during = order()) });
+  press(a, "pointerdown", 20, 10);
+  press(a, "pointermove", 20, 70);
+  equal(order(), "bacd");
+  press(a, "pointerup", 20, 70);
+  equal(during, "abcd", "old order for the owner");
+  other.dispose();
+});
+
+check("a finger has to rest before it sorts", async () => {
+  const place = room("<ul><li>a</li><li>b</li></ul>");
+  const [a] = place.querySelectorAll("li") as unknown as [HTMLElement];
+  const sortable = iui.iuiSortable(place.firstElementChild as HTMLElement);
+  const touch = { pointerType: "touch" };
+  press(a, "pointerdown", 20, 10, touch);
+  press(a, "pointermove", 20, 60, touch);
+  equal(a.dataset.iuiDragging, undefined, "scrolling");
+  press(a, "pointerup", 20, 60, touch);
+  press(a, "pointerdown", 20, 10, touch);
+  await until(() => a.dataset.iuiDragging === "", "being picked up");
+  press(a, "pointerup", 20, 10, touch);
+  equal(a.dataset.iuiDragging, undefined);
+  sortable.dispose();
+});
+
+check("pinching zooms around the fingers and springs back", async () => {
+  const place = room('<div style="width:200px;height:200px"><div id="pic" style="width:200px;height:200px;background:#ccc"></div></div>');
+  const picture = place.querySelector("#pic") as HTMLElement;
+  const before = place.innerHTML;
+  const zoom = iui.iuiPinchZoom(picture, { max: 3 });
+  const spot = (id: number, type: string, x: number, y: number) => press(picture, type, x, y, { pointerType: "touch", pointerId: id, isPrimary: id === 1 });
+  spot(1, "pointerdown", 80, 100);
+  spot(2, "pointerdown", 120, 100);
+  spot(2, "pointermove", 160, 100);
+  near(zoom.view.zoom, 2, 1e-6, "zoom");
+  const box = picture.getBoundingClientRect();
+  near((120 - box.left) / 2, 100, 0.5, "place between the fingers");
+  spot(2, "pointermove", 900, 100);
+  equal(zoom.view.zoom > 3, true, "gives way beyond the limit");
+  spot(2, "pointerup", 900, 100);
+  spot(1, "pointerup", 80, 100);
+  await until(() => Math.abs(zoom.view.zoom - 3) < 1e-6, "springing back");
+  equal(picture.getBoundingClientRect().left <= 0 && picture.getBoundingClientRect().right >= 200, true, "fills the frame");
+  zoom.reset();
+  await until(() => zoom.view.zoom === 1, "reset");
+  picture.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -50, clientX: 0, clientY: 0 }));
+  equal(zoom.view.zoom > 1.2, true, "wheel");
+  zoom.dispose();
+  equal(place.innerHTML, before);
+});
+
 check("server output is taken over without complaints", async () => {
   function Demo() {
     const x = r.useIuiSpring(1);
