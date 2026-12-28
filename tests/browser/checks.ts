@@ -734,13 +734,13 @@ check("nodes on a canvas and in an svg are reached by keyboard and named", async
     equal(log, ["focus A2", "click A2", "click A1"], renderer);
     await frames(2);
     if (renderer === "canvas") {
-      const { data } = (stage.element as HTMLCanvasElement)!.getContext("2d")!.getImageData(46, 6, 1, 1);
+      const { data } = place.querySelector("canvas")!.getContext("2d")!.getImageData(46, 6, 1, 1);
       equal([...data].slice(0, 3).join() !== "0,0,0", true, "ring");
     }
     seats[0]!.remove();
     seats[1]!.aria = { pressed: true };
     await frames(2);
-    equal(buttons().map((button) => button.getAttribute("aria-label") + button.getAttribute("aria-pressed")), ["A2true"], "follows the scene");
+    equal(buttons().map((button) => `${button.getAttribute("aria-label")}${button.getAttribute("aria-pressed")}`), ["A2true"], "follows the scene");
     seats[1]!.label = "";
     await frames(2);
     equal([buttons().length, stage.element!.getAttribute("role"), place.querySelectorAll("[tabindex]").length], [0, "img", 0]);
@@ -778,6 +778,37 @@ check("a map in a page zooms with the wheel around the mouse", () => {
   equal(wheel({ deltaY: 5 }), false);
   equal(element.style.touchAction, "");
   stage.unmount();
+});
+
+check("an svg file looks the same after being read", async () => {
+  const defs = `<defs><linearGradient id="l" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f43f5e"/><stop offset="1" stop-color="#1d4ed8" stop-opacity=".5"/></linearGradient>
+    <linearGradient id="u" gradientUnits="userSpaceOnUse" x1="10" y1="0" x2="110" y2="0" gradientTransform="skewX(30)"><stop offset="20%" stop-color="gold"/><stop offset="80%" stop-color="teal"/></linearGradient>
+    <radialGradient id="r" cx=".4" cy=".4" r=".6"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#7c3aed"/></radialGradient>
+    <clipPath id="c" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".5"/><rect width=".3" height=".3"/></clipPath>
+    <mask id="m"><rect width="120" height="120" fill="url(#w)"/></mask><linearGradient id="w"><stop offset="0" stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient>
+    <symbol id="s" viewBox="0 0 10 10"><path d="M5 0L10 10H0z"/></symbol></defs>`;
+  const drawings: Record<string, string> = {
+    gradients: `<rect x="5" y="5" width="70" height="30" fill="url(#l)"/><path d="M10 50H110V80H10z" fill="url(#u)"/><circle cx="90" cy="95" r="20" fill="url(#r)"/><rect x="85" y="5" width="30" height="30" rx="12" ry="5" fill="url(#r)"/>`,
+    placement: `<g transform="translate(60 60) rotate(30) scale(1.2 .7) skewX(20)" stroke="#111" stroke-width="3"><rect x="-30" y="-30" width="60" height="60" fill="#0ea5e9" fill-opacity=".4"/><path d="M-30-30l60 60M30-30 a20 10 30 1 0 5 25" fill="none" stroke-linecap="round" stroke-dasharray="9 5"/></g>`,
+    clips: `<rect x="5" y="5" width="60" height="50" fill="#be123c" clip-path="url(#c)"/><g mask="url(#m)" transform="translate(0 60)"><rect width="120" height="50" fill="#15803d"/></g>`,
+    symbols: `<use href="#s" x="10" y="10" width="40" height="20" fill="#f97316"/><use href="#s" x="60" y="10" width="40" height="40" transform="rotate(10)" opacity=".5"/><svg x="10" y="60" width="90" height="40" viewBox="0 0 30 30" preserveAspectRatio="xMaxYMid slice"><circle cx="15" cy="15" r="15" fill="#0f766e"/></svg>`,
+    rules: `<style>path{fill:none;stroke:#111}.a{stroke:#e11d48;stroke-width:4}g .deep{stroke:green}</style><path class="a" d="M10 10h50v50z"/><path style="stroke-linejoin:round;stroke-width:9" d="M70 20l30 40l-40 0z"/><polygon points="10,80 40,80 25,110 55,95 5,95" fill-rule="evenodd" fill="#1e293b"/>`,
+    blends: `<rect width="80" height="80" fill="#fde047"/><rect x="40" y="40" width="80" height="80" fill="#38bdf8" style="mix-blend-mode:multiply"/><g opacity=".5"><circle cx="40" cy="80" r="20"/><circle cx="55" cy="80" r="20" fill="red"/></g>`,
+  };
+  for (const [name, body] of Object.entries(drawings)) {
+    const text = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="180">${defs}${body}</svg>`;
+    const image = new Image();
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
+    await image.decode();
+    const context = Object.assign(document.createElement("canvas"), SIZE).getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    const { node, width, height } = iui.iuiReadSvg(text);
+    const stage = new iui.IuiStage({ width, height });
+    stage.add(node);
+    const { mean, far } = difference(context.getImageData(0, 0, 240, 180).data, stage.toPixels().data);
+    near(mean, 0, 1.5, `${name}: mean difference`);
+    near(far, 0, 0.012, `${name}: share of pixels far off`);
+  }
 });
 
 check("a text script plays, is heard once and leaves no trace", async () => {

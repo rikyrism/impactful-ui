@@ -14,3 +14,5 @@ export * from "./pan-zoom.ts";
 export * from "./transform-frame.ts";
 export * from "./scene-change.ts";
 export { iuiDescribedNodes } from "./access.ts";
+export * from "./combined.ts";
+export * from "./svg-reader.ts";
