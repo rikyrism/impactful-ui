@@ -4,6 +4,7 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import * as iui from "../src/index.ts";
+import { checkPages, formatChecks } from "./check-page.ts";
 import { closeChoice, startChoice, waitForChoice } from "./choose.ts";
 import { pageStart } from "./page-start.ts";
 
@@ -141,6 +142,20 @@ const version = (): string => {
     }
   }
   return "0.0.0";
+};
+
+const check: Action = {
+  usage: "check <address> [more addresses] [--width list] [--out folder] [--click yes|no] [--changes yes|no]",
+  about: "Open pages in a browser, click every button, and find what is broken or does not fit",
+  needs: 1,
+  flags: ["width", "out", "click", "changes"],
+  async run(urls, flags) {
+    const widths = (flags.width ?? "1440,360").split(",").map(Number);
+    if (widths.length > 4 || widths.some((width) => !Number.isInteger(width) || width < 240 || width > 3840)) fail("--width needs one to four numbers from 240 to 3840, such as 1440,360");
+    const yes = (name: string, fallback: "yes" | "no") => choice(flags, name, ["yes", "no"], fallback) === "yes";
+    const pages = await checkPages(urls, { widths, out: flags.out ?? ".iui/check", click: yes("click", "yes"), changes: yes("changes", "no") });
+    return { data: pages, text: formatChecks(pages), code: pages.some(({ findings }) => findings.length > 0) ? 2 : 0 };
+  },
 };
 
 const audit: Action = {
@@ -546,6 +561,7 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
     },
   },
   audit: { about: audit.about, actions: { "": audit } },
+  check: { about: "Use pages in a browser and find what is broken", actions: { "": check } },
 };
 
 function help(name?: string): string {
