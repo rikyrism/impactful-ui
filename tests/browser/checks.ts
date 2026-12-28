@@ -37,6 +37,9 @@ function room(html = ""): HTMLElement {
   return element;
 }
 
+const press = (target: Element, type: string, x: number, y: number, extra: PointerEventInit = {}) =>
+  target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, pointerType: "mouse", button: 0, clientX: x, clientY: y, ...extra }));
+
 /** Mean difference per channel, 0 to 255, over what is seen on white. */
 function difference(a: Uint8ClampedArray, b: Uint8ClampedArray): { mean: number; far: number } {
   equal(a.length, b.length, "picture size");
@@ -709,6 +712,74 @@ check("shadows, blurs and colour filters look the same everywhere", async () => 
   near(svg.far, 0, 0.004, "svg");
 });
 
+check("nodes on a canvas and in an svg are reached by keyboard and named", async () => {
+  for (const renderer of ["canvas", "svg"] as const) {
+    const place = room();
+    const stage = new iui.IuiStage({ width: 100, height: 60, label: "Seats" });
+    const seats = ["A1", "A2"].map((label, i) => new iui.IuiRect({ x: 10 + i * 40, y: 10, width: 30, height: 30, fill: "#0f766e", label }));
+    stage.add(...seats);
+    const log: string[] = [];
+    for (const seat of seats) {
+      seat.on("click", () => void log.push(`click ${seat.label}`));
+      seat.on("focus", () => void log.push(`focus ${seat.label}`));
+    }
+    stage.mount(place, { renderer, fit: "none", maxRatio: 1 });
+    const buttons = () => [...place.querySelectorAll<HTMLElement>("[role=button]")];
+    equal(buttons().map((button) => button.getAttribute("aria-label")), ["A1", "A2"], renderer);
+    equal(stage.element!.getAttribute("role"), "group");
+    buttons()[1]!.focus();
+    equal(document.activeElement === buttons()[1], true, "takes the focus");
+    buttons()[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    buttons()[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    equal(log, ["focus A2", "click A2", "click A1"], renderer);
+    await frames(2);
+    if (renderer === "canvas") {
+      const { data } = (stage.element as HTMLCanvasElement)!.getContext("2d")!.getImageData(46, 6, 1, 1);
+      equal([...data].slice(0, 3).join() !== "0,0,0", true, "ring");
+    }
+    seats[0]!.remove();
+    seats[1]!.aria = { pressed: true };
+    await frames(2);
+    equal(buttons().map((button) => button.getAttribute("aria-label") + button.getAttribute("aria-pressed")), ["A2true"], "follows the scene");
+    seats[1]!.label = "";
+    await frames(2);
+    equal([buttons().length, stage.element!.getAttribute("role"), place.querySelectorAll("[tabindex]").length], [0, "img", 0]);
+    stage.unmount();
+  }
+});
+
+check("a map in a page zooms with the wheel around the mouse", () => {
+  const place = room();
+  const stage = new iui.IuiStage({ width: 200, height: 100 });
+  const world = new iui.IuiGroup({ children: [new iui.IuiRect({ width: 400, height: 400, fill: "#ddd" })] });
+  stage.add(world);
+  const map = iui.iuiPanZoom(stage, world, { wheel: "pan" });
+  stage.mount(place, { fit: "none" });
+  const element = stage.element!;
+  const wheel = (init: WheelEventInit) => {
+    const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, clientX: 50, clientY: 40, ...init });
+    element.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  equal(wheel({ deltaY: -30, ctrlKey: true }), true);
+  near(map.view.zoom, Math.exp(0.3), 1e-6);
+  near((50 - map.view.x) / map.view.zoom, 50, 1e-6);
+  wheel({ deltaX: 10, deltaY: 20 });
+  near((50 - map.view.x) / map.view.zoom, 50 + 10 / map.view.zoom, 1e-6);
+  const touch = (id: number, type: string, x: number) => press(element, type, x, 50, { pointerType: "touch", pointerId: id, isPrimary: id === 1 });
+  map.show({ x: 0, y: 0, zoom: 1 });
+  touch(1, "pointerdown", 50);
+  touch(2, "pointerdown", 100);
+  touch(2, "pointermove", 150);
+  near(map.view.zoom, 2, 1e-6);
+  touch(2, "pointerup", 150);
+  touch(1, "pointerup", 50);
+  map.dispose();
+  equal(wheel({ deltaY: 5 }), false);
+  equal(element.style.touchAction, "");
+  stage.unmount();
+});
+
 check("a text script plays, is heard once and leaves no trace", async () => {
   const place = room("<p>Read <b>this</b></p>").firstElementChild as HTMLElement;
   const before = place.innerHTML;
@@ -806,9 +877,6 @@ check("native animations show the same as the timeline and end the same", async 
   equal(getComputedStyle(items[1]!).opacity, "0.5");
   entrance.revert();
 });
-
-const press = (target: Element, type: string, x: number, y: number, extra: PointerEventInit = {}) =>
-  target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, pointerType: "mouse", button: 0, clientX: x, clientY: y, ...extra }));
 
 check("a list is sorted by hand and by keyboard", async () => {
   const place = room(`<ul style="margin:0;padding:0;list-style:none">${["a", "b", "c", "d"].map((name, i) => `<li id="${name}" style="height:${30 + i * 10}px;margin-bottom:4px">${name}</li>`).join("")}</ul>`);
