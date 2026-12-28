@@ -46,6 +46,7 @@ Everything here is for building websites and web apps. It is not a set of finish
 | **Export** | GIF, PNG frames and sprite sheets, with motion blur, in a worker, byte for byte the same on every run |
 | **Themes** | Readable light and dark colours from one brand colour |
 | **Audit** | 36 rules that find problems in CSS, HTML and components |
+| **Check** | Opens your page in a browser, clicks every button, and finds what is dead, covered, cut off or too wide |
 | **Page effects** | Layout moves, typing and scrambled text, marquees, accents, sortable lists, pinch to zoom |
 | **React** | Hooks, scenes, and components that move between named states |
 
@@ -145,20 +146,45 @@ The tools inside the skill need Node 22.18 or newer. There is nothing to build.
 
 ## Commands
 
-Ask in your own words, and the agent picks the right part:
+### From nothing to a finished page
+
+One command does the whole way. Say what you want, in your own language:
+
+```
+/impactful-ui a site for my coffee shop, open from four in the afternoon
+```
+
+1. It asks the few things it cannot know, and notes them in `DESIGN.md`.
+2. It opens a page on your computer with **three directions as real pages**. Look at them large or as a phone, write what to change, and choose one, or ask for others. Your choice goes straight back to the agent.
+3. It builds the page, uses it in a browser, fixes what it finds, and tells you what is left.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/choose-dark.png">
+  <img src="assets/choose-light.png" alt="The page to choose from: three live previews for a coffee shop below a time ruler, each with its idea, colours and type, and a field for wishes" width="100%">
+</picture>
+
+The same works for a site that needs a new look.
+
+### One part at a time
+
+Or ask in your own words, and the agent picks the right part:
 
 > Use impactful-ui to audit this page and fix what it finds.
 
-As a plugin in Claude Code, every part also has its own command. Type `/impactful-ui` to see them all, and add what it is about, as in `/impactful-ui:audit src/pages`.
+As a plugin in Claude Code, every part also has its own command. Add what it is about, as in `/impactful-ui:audit src/pages`.
 
 | Command | |
 | --- | --- |
 | `/impactful-ui:audit` | Check CSS, HTML and components for accessibility, motion and generic looks |
+| `/impactful-ui:check` | Open a page in a browser, click every button and find what breaks |
 | `/impactful-ui:craft` | Make a readable theme, and check type, spacing, states and copy |
+| `/impactful-ui:critique` | Judge a design from what is on the screen and rank what to fix |
 | `/impactful-ui:export` | Turn a scene into a GIF, PNG frames or a sprite sheet |
+| `/impactful-ui:init` | Note the goal, readers and style of a project in one file |
 | `/impactful-ui:math-anim` | Plot functions and animate graphs, formulas and algebra |
 | `/impactful-ui:page` | Build a web page from the brief to the finished, checked result |
 | `/impactful-ui:physics` | Tune springs, throws and dragging, or get a CSS easing |
+| `/impactful-ui:polish` | Refine type, spacing, words, phone layout and error states |
 | `/impactful-ui:scene2d` | Draw and animate a scene on canvas or as SVG |
 | `/impactful-ui:spatial3d` | Place things in 3D space with cameras, solids and layouts |
 | `/impactful-ui:timeline` | Put motion in order with sequences, stagger, scroll and layout moves |
@@ -276,6 +302,7 @@ export function Menu({ open, entries }: { open: boolean; entries: string[] }) {
 ```sh
 npx impactful-ui page start --out my-site --name "My site"
 npx impactful-ui audit src
+npx impactful-ui check http://localhost:5173/
 npx impactful-ui craft theme --accent "#0f766e" --out theme.css
 npx impactful-ui physics spring snappy
 npx impactful-ui export gif scene.mjs --out demo.gif
@@ -292,6 +319,7 @@ Add `--json` to any command. The audit also writes SARIF and annotations for Git
 | [Architecture](references/architecture.md) | how the parts fit together |
 | [Motion principles](references/motion-principles.md) | how long, which curve, when not at all |
 | [Craft checklist](references/ui-craft-checklist.md) | is this screen finished |
+| [Choosing a look](references/choosing-a-look.md) | three directions, shown as real pages |
 | [Rendering budget](references/rendering-budget.md) | keeping it smooth |
 | [Deterministic export](references/deterministic-export.md) | the same bytes every time |
 | [Guides](commands) | one per command |
@@ -301,7 +329,8 @@ Add `--json` to any command. The audit also writes SARIF and annotations for Git
 - This is version 0.3. Names can still change, see [the changelog](CHANGELOG.md).
 - Without a browser, text and pictures from addresses are not drawn. The tools say so when it happens.
 - JSON clips play without scripts, 3D layers and the rarer effects. `IuiVectorClip` lists what it leaves out.
-- The audit reads code and does not open pages. It stays silent when it cannot be sure.
+- The audit reads code and does not open pages; `check` does. Neither can say whether a design is good.
+- `check` needs Chrome, Chromium or Edge. It does not type into forms, drag or sign in.
 - Browser checks run in Chrome. Firefox and Safari are not covered by automated checks yet.
 
 ## Contributing

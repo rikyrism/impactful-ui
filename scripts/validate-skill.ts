@@ -19,11 +19,13 @@ if (field("name") !== "impactful-ui" || !/^[a-z\d-]{1,64}$/.test(field("name")))
 if (field("description").length < 40 || field("description").length > 1024) report("SKILL.md", "description must have 40 to 1024 characters");
 if (skill.split("\n").length > 500) report("SKILL.md", "is longer than 500 lines; move details to references");
 
-const COMMAND_FILES = ["page", "physics", "timeline", "scene2d", "spatial3d", "vector", "math-anim", "export", "craft", "audit"];
-const REFERENCES = ["architecture", "motion-principles", "ui-craft-checklist", "rendering-budget", "deterministic-export", "api-cheatsheet"];
+const COMMAND_FILES = ["page", "physics", "timeline", "scene2d", "spatial3d", "vector", "math-anim", "export", "craft", "audit", "check", "init", "critique", "polish"];
+/** Guides for work that needs eyes and judgement, so there is nothing to run. */
+const ONLY_GUIDES = ["init", "critique", "polish"];
+const REFERENCES = ["architecture", "motion-principles", "ui-craft-checklist", "choosing-a-look", "rendering-budget", "deterministic-export", "api-cheatsheet"];
 const documents = ["SKILL.md", "README.md", "CONTRIBUTING.md", ...COMMAND_FILES.map((name) => `commands/${name}.md`), ...REFERENCES.map((name) => `references/${name}.md`)];
 for (const name of COMMAND_FILES) {
-  if (!Object.hasOwn(COMMANDS, name)) report(`commands/${name}.md`, "has no command of that name");
+  if (Object.hasOwn(COMMANDS, name) === ONLY_GUIDES.includes(name)) report(`commands/${name}.md`, "must either have a command of that name or be listed as a guide only");
   if (!skill.includes(`commands/${name}.md`)) report("SKILL.md", `does not lead to commands/${name}.md`);
 }
 for (const name of REFERENCES) if (!skill.includes(`references/${name}.md`)) report("SKILL.md", `does not lead to references/${name}.md`);
@@ -84,8 +86,8 @@ for (const path of documents) {
       const flag = /^--([\w-]+)/.exec(word)?.[1];
       if (flag && !["json", "help", ...(action.flags ?? [])].includes(flag)) report(path, `shows the unknown flag --${flag} for "${name} ${second}"`);
     }
-    // Whatever reads or writes no file is run as it stands.
-    if (name === "audit" || /--out|\.\.\.|\.(?:mjs|js|json)\b/.test(line)) continue;
+    // Whatever reads or writes no file, and needs no running page, is run as it stands.
+    if (["audit", "check"].includes(name) || (name === "page" && second !== "start") || /--out|\.\.\.|\.(?:mjs|js|json)\b/.test(line)) continue;
     const { output, code } = await runCli(words.map((word) => word.replace(/^"|"$/g, "")));
     if (code === 1) report(path, `shows a command that fails: ${line}: ${output.split("\n")[0]}`);
   }
