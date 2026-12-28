@@ -1,0 +1,7 @@
+interface:
+  display_name: "Impactful UI"
+  short_description: "Build, animate, export and audit web interfaces"
+  icon_small: "./assets/icon.svg"
+  icon_large: "./assets/icon.svg"
+  brand_color: "#F04E23"
+  default_prompt: "Use $impactful-ui to audit this interface and fix what it finds."

@@ -29,6 +29,17 @@ for (const name of COMMAND_FILES) {
 for (const name of REFERENCES) if (!skill.includes(`references/${name}.md`)) report("SKILL.md", `does not lead to references/${name}.md`);
 for (const name of Object.keys(COMMANDS)) if (!COMMAND_FILES.includes(name)) report("scripts/commands.ts", `"${name}" has no document`);
 
+// The files that let agents install this repository as a plugin.
+const plugin = JSON.parse(read(".claude-plugin/plugin.json"));
+const market = JSON.parse(read(".claude-plugin/marketplace.json"));
+for (const [where, name] of [["plugin.json", plugin.name], ["marketplace.json", market.name], ["marketplace.json", market.plugins[0]?.name]]) {
+  if (name !== field("name")) report(where, `is named ${name}, not ${field("name")}`);
+}
+if (plugin.skills !== "./" || market.plugins[0]?.source !== "./") report("plugin.json", "must lead to the skill in the root folder");
+// The guides belong to the skill. Without this entry each of them would become a command of its own.
+if (JSON.stringify(plugin.commands) !== "[]") report("plugin.json", "must keep commands empty");
+for (const [, path = ""] of read("agents/openai.yaml").matchAll(/"(\.\/[^"]+)"/g)) if (!existsSync(path)) report("agents/openai.yaml", `points to ${path}, which does not exist`);
+
 const exported = new Set<string>();
 const collect = (folder: string) => {
   for (const entry of readdirSync(folder, { withFileTypes: true })) {

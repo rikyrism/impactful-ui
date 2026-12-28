@@ -1,0 +1,13 @@
+{
+  "name": "impactful-ui",
+  "description": "Motion, graphics and interface quality for the web.",
+  "owner": { "name": "rikyrism" },
+  "plugins": [
+    {
+      "name": "impactful-ui",
+      "source": "./",
+      "description": "Build, animate, export and audit web interfaces: springs, timelines, 2D and 3D scenes, GIF export, themes and a design audit.",
+      "category": "design"
+    }
+  ]
+}

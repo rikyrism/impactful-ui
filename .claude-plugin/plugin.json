@@ -1,0 +1,11 @@
+{
+  "name": "impactful-ui",
+  "description": "Build, animate, export and audit web interfaces: springs, timelines, 2D and 3D scenes, GIF export, themes and a design audit.",
+  "author": { "name": "rikyrism" },
+  "homepage": "https://github.com/rikyrism/impactful-ui",
+  "repository": "https://github.com/rikyrism/impactful-ui",
+  "license": "MIT",
+  "keywords": ["animation", "design", "frontend", "accessibility", "ui"],
+  "skills": "./",
+  "commands": []
+}
