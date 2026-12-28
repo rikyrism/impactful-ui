@@ -911,7 +911,7 @@ check("solids are clicked on a webgl canvas and in a scene", async () => {
   };
   await space.loaded();
   shots.textured = canvas.toDataURL();
-  equal([...read().slice((90 * 240 + 150) * 4, (90 * 240 + 150) * 4 + 3)].slice(1), [0, 0], "loaded picture");
+  equal([...read().slice((90 * 240 + 170) * 4, (90 * 240 + 170) * 4 + 3)].slice(1), [0, 0], "loaded picture");
   go(canvas);
   equal(space.pick({ x: 160, y: 90 })!.node === mesh, true);
   const once = log.splice(0);
@@ -924,7 +924,7 @@ check("solids are clicked on a webgl canvas and in a scene", async () => {
   equal(view.pickNode({ x: 160, y: 90 }) === mesh, true);
   await frames(2);
   const { data } = stage.element instanceof HTMLCanvasElement ? stage.element.getContext("2d")!.getImageData(0, 0, stage.element.width, stage.element.height) : { data: [] };
-  const middle = (Math.round(stage.element!.clientHeight / 2) * stage.element!.clientWidth + 150) * 4;
+  const middle = (Math.round(stage.element!.clientHeight / 2) * stage.element!.clientWidth + 170) * 4;
   if (devicePixelRatio === 1) equal([data[middle + 1], data[middle + 2]], [0, 0], "picture on the canvas");
   stage.unmount();
 });
