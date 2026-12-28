@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import * as iui from "../src/index.ts";
 import { drawLogo } from "./logo.mjs";
+import { drawShowcase } from "./showcase.mjs";
 
 // Run with: node examples/make-assets.mjs
 await mkdir("assets", { recursive: true });
@@ -20,3 +21,12 @@ await save("icon", 64, 64, "#15171a", (stage, { mark }) => {
   mark.assign({ x: 8, y: 5 });
   stage.add(new iui.IuiRect({ width: 64, height: 64, radius: 14, fill: "#f4f4f2" }), mark);
 });
+
+for (const [scheme, colors] of Object.entries({
+  light: { ink: "#15171a", soft: "#a9adb3", line: "#e3e4e6" },
+  dark: { ink: "#f4f4f2", soft: "#666b73", line: "#2b2f36" },
+})) {
+  const stage = new iui.IuiStage({ width: 1200, height: 540, label: "Six drawings made with impactful-ui: springs, timelines, 3D, paths, math and themes" });
+  drawShowcase(iui, stage, { ...colors, scheme });
+  await writeFile(`assets/showcase-${scheme}.svg`, `${stage.toSvg()}\n`);
+}
