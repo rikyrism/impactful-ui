@@ -4,6 +4,7 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import * as iui from "../src/index.ts";
+import { closeChoice, startChoice, waitForChoice } from "./choose.ts";
 import { pageStart } from "./page-start.ts";
 
 type Flags = Record<string, string | undefined>;
@@ -71,6 +72,8 @@ async function readJson(path: string): Promise<object> {
   }
   return typeof value === "object" && value !== null ? value : fail(`${path} is not a JSON file with an animation`);
 }
+
+const CHOOSE_FOLDER = ".iui/choose";
 
 const isType = (value: unknown, method: string) => typeof value === "object" && value !== null && typeof (value as Record<string, unknown>)[method] === "function";
 
@@ -477,6 +480,36 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
           for (const [file, content] of Object.entries(files)) lines.push(await save(`${out}/${file}`, content));
           return { text: [...lines, "", "Next, in that folder:", "  npm install github:rikyrism/impactful-ui", "  npm install --save-dev vite", "  npx vite"].join("\n"), data: Object.keys(files) };
         },
+      },
+      choose: {
+        usage: "page choose [--folder folder] [--open yes|no]",
+        about: `Show the directions in choices.json as a page on this computer, to choose from. The folder is ${CHOOSE_FOLDER} unless given`,
+        flags: ["folder", "open"],
+        async run(_words, flags) {
+          const folder = flags.folder ?? CHOOSE_FOLDER;
+          const { url, choices, missing } = await startChoice(folder, choice(flags, "open", ["yes", "no"], "yes") === "yes");
+          const lines = [`${choices.choices.length} directions are on ${url}`];
+          if (missing.length > 0) lines.push("", "Still to be written, the page shows them as soon as they are there:", ...missing.map((file) => `  ${file}`));
+          return { text: [...lines, "", "Then wait for the answer:", `  impactful-ui page answer${flags.folder ? ` --folder ${flags.folder}` : ""}`].join("\n"), data: { url, missing } };
+        },
+      },
+      answer: {
+        usage: "page answer [--folder folder] [--wait seconds]",
+        about: "Wait for what was chosen on that page, 100 seconds unless given",
+        flags: ["folder", "wait"],
+        async run(_words, flags) {
+          const outcome = await waitForChoice(flags.folder ?? CHOOSE_FOLDER, positive(flags, "wait", 100));
+          if (outcome.status === "waiting") return { data: outcome, text: "nothing chosen yet; run the same command again" };
+          const note = outcome.note ? `\nnote: ${outcome.note}` : "";
+          if (outcome.status === "others") return { data: outcome, text: `wanted: other directions${note}\nWrite new ones into choices.json and run "page choose" again. The open page changes by itself.` };
+          return { data: outcome, text: `chosen: ${outcome.name} (${outcome.id})${note}${outcome.preview ? `\npreview: ${outcome.preview}` : ""}` };
+        },
+      },
+      close: {
+        usage: "page close [--folder folder]",
+        about: "Close that page",
+        flags: ["folder"],
+        run: async (_words, flags) => ({ text: (await closeChoice(flags.folder ?? CHOOSE_FOLDER)) ? "closed" : "no page was open" }),
       },
     },
   },

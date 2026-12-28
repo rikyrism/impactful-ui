@@ -2,7 +2,7 @@ import { chmod, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises
 
 // The compiler puts scripts next to a second copy of the sources. Only the command line
 // tool is shipped, and it uses the library that is already in the package.
-const FILES = ["cli.js", "commands.js", "page-start.js"];
+const FILES = ["cli.js", "commands.js", "page-start.js", "choose.js", "choose-data.js", "choose-page.js", "choose-server.js"];
 await mkdir("dist/scripts", { recursive: true });
 for (const file of FILES) {
   const code = (await readFile(`dist/.tmp/scripts/${file}`, "utf8")).replaceAll('"../src/', '"../esm/');
