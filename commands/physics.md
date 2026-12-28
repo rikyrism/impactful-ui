@@ -56,6 +56,17 @@ drag.dispose();
 
 Dragging alone shuts out keyboards. Always offer buttons or keys that do the same.
 
+## Sorting and zooming by hand
+
+```ts
+import { iuiPinchZoom, iuiSortable } from "impactful-ui";
+
+iuiSortable(document.querySelector<HTMLElement>("#tasks")!, { handle: ".grip", onSort: ({ from, to }) => console.log(from, to) });
+iuiPinchZoom(document.querySelector<HTMLElement>(".photo img")!, { max: 5 });
+```
+
+Entries can also be sorted with the keyboard: space, arrows, space. `say` translates what is read aloud meanwhile.
+
 ## Mistakes to avoid
 
 - Bounce on dialogs, forms or data. It reads as a toy.

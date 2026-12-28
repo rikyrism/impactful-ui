@@ -56,6 +56,24 @@ const cards = [...host.querySelectorAll<HTMLElement>(".card")];
 cards.forEach((card, i) => space.attach(card, new IuiSpaceNode(layout(i, cards.length))));
 ```
 
+## Many things, pictures and pointers
+
+```ts
+import { IuiCamera, IuiMesh, IuiParticles, IuiSpaceGroup, IuiSwarm, IuiTimeline, IuiWebglSpace, iuiBallLayout, iuiBoxGeometry, iuiPlaneGeometry } from "impactful-ui";
+
+const world = new IuiSpaceGroup();
+const space = new IuiWebglSpace(document.querySelector<HTMLCanvasElement>("#space")!, world, new IuiCamera({ perspective: 900 }));
+const swarm = new IuiSwarm({ geometry: iuiBoxGeometry(8, 8, 8), count: 2000, place: iuiBallLayout(180), fill: "#0f766e" });
+const sparks = new IuiParticles({ spray: { rate: 60, life: [600, 1200], speed: [80, 160], gravity: { x: 0, y: 200, z: 0 }, colors: ["#f04e23", "#fde047"], seed: 7 } });
+const card = new IuiMesh({ geometry: iuiPlaneGeometry(160, 100), texture: "/photo.jpg" });
+world.add(swarm, sparks, card);
+card.on("click", ({ hit }) => console.log("hit at", hit?.point));
+await space.loaded(); // the picture is there
+new IuiTimeline({ repeat: Infinity }).to(sparks, { time: [0, 4000] }, { duration: 4000, ease: "linear" }).play();
+```
+
+Particles are worked out from `time`, so they can be scrubbed and exported like anything else. Pictures from other sites need permission from their server before WebGL may use them.
+
 ## Mistakes to avoid
 
 - Endless turning next to text. Stop it for less motion, and give any loop longer than five seconds a pause button.

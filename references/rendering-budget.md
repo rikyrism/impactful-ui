@@ -31,7 +31,8 @@ scheduler.once("measure", () => {
 3. Stop what nobody sees: `iuiPlayWhenVisible`.
 4. Set `will-change` shortly before a movement and remove it afterwards.
 5. Keep React out of it. `useIuiSpring` with `useIuiStyle` writes styles without rendering. Use `useIuiValue` only where the number itself is shown.
-6. Limit device pixels with `maxRatio` on large canvases.
+6. Let the browser run simple entrances: `iuiAnimateNative` stays smooth while scripts are busy.
+7. Limit device pixels with `maxRatio` on large canvases.
 
 ## Which surface
 
@@ -41,6 +42,7 @@ scheduler.once("measure", () => {
 | hundreds, with text or links | SVG at the low end, else canvas |
 | thousands | canvas |
 | many lit faces | `IuiWebglSpace` |
+| thousands of equal solids, or particles | `IuiSwarm` and `IuiParticles` in `IuiWebglSpace` |
 
 These are starting points. Measure on a slow phone.
 

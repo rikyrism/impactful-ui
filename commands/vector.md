@@ -1,18 +1,20 @@
 ---
-description: Measure, trim and morph SVG paths, or play JSON clips
+description: Measure, morph and combine SVG paths, or play JSON clips
 argument-hint: "[path or file]"
 disable-model-invocation: true
 ---
 
 # vector
 
-Paths: measuring, trimming, following, morphing. And vector clips stored as JSON.
+Paths: measuring, trimming, following, morphing, combining. And vector clips stored as JSON.
 
 ## Quick answers
 
 ```sh
 impactful-ui vector path "M0 0 H100 V50 Z"
 impactful-ui vector morph "M0 0H10V10H0Z" "M5 0L10 10H0Z" --steps 5
+impactful-ui vector combine subtract "M0 0H40V40H0Z" "M20 20H60V60H20Z"
+impactful-ui vector offset "M0 0H40V40H0Z" --by 4 --join round
 impactful-ui vector clip animation.json
 ```
 
@@ -36,6 +38,37 @@ const between = morph(0.5);
 
 Shapes with the same number of parts morph best. Parts without a partner grow out of a point.
 
+## Combining
+
+```ts
+import { IuiCombinedShape, IuiEllipse, IuiPath, IuiRect, iuiCombinePaths, iuiOffsetPath } from "impactful-ui";
+
+const square = IuiPath.parse("M0 0H40V40H0Z");
+const bite = IuiPath.parse("M20 20H60V60H20Z");
+const cut = iuiCombinePaths("subtract", [square, bite]); // or union, intersect, exclude
+const halo = iuiOffsetPath(cut, 6, { join: "round" });
+
+// The same as a node whose parts can move.
+const moon = new IuiCombinedShape({
+  kind: "subtract",
+  fill: "#f04e23",
+  parts: [new IuiEllipse({ x: 60, y: 60, radius: 40 }), new IuiRect({ x: 60, y: 20, width: 60, height: 80 })],
+});
+```
+
+## Whole SVG files
+
+`iuiReadSvg` turns a file into nodes, which can then be animated, changed and exported. Scripts, event handlers and unknown elements are dropped. `warnings` says what is missing.
+
+```ts
+import { IuiStage, iuiReadSvg } from "impactful-ui";
+
+const { node, width, height, warnings } = iuiReadSvg(await (await fetch("/icon.svg")).text(), { color: "#0f766e" });
+const stage = new IuiStage({ width, height, label: "Icon" });
+stage.add(node);
+if (warnings.length > 0) console.warn(warnings);
+```
+
 ## Clips
 
 ```ts
@@ -50,7 +83,7 @@ stage.mount(document.querySelector<HTMLElement>("#clip")!);
 node.timeline({ repeat: Infinity }).play();
 ```
 
-Scripts inside clip files are never run. Effects, 3D layers, text along a path and text animators are not drawn.
+Scripts inside clip files are never run. Tint, fill, shadow and blur effects are shown, text can move letter by letter and run along a line, and masks can grow. Other effects and 3D layers are left out and listed in `warnings`.
 
 ## Mistakes to avoid
 

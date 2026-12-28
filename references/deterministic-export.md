@@ -7,7 +7,8 @@ The same scene gives the same bytes, today and next year, on every machine. That
 1. Frame times are computed from the frame number, not read from a clock. Frame `n` is at `n * 1000 / fps`.
 2. The timeline is set to that time. What it shows depends on nothing else.
 3. The software renderer turns the scene into pixels, without fonts, graphics drivers or browser versions.
-4. The palette is built from all frames in a fixed order.
+4. With a `shutter`, several fixed moments around each frame are averaged. That is just as repeatable.
+5. The palette is built from all frames in a fixed order.
 
 GIF stores times in hundredths of a second. The error is carried over to the next frame, so the total length stays right.
 

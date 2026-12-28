@@ -52,6 +52,34 @@ Setting a property is all it takes. The stage redraws once in the next frame, an
 
 Nodes: `IuiGroup`, `IuiRect`, `IuiEllipse`, `IuiArc`, `IuiStar`, `IuiLine`, `IuiPathShape`, `IuiText`, `IuiImage`, `IuiClipNode`. Later children lie on top. Positions belong to the parent, angles are degrees and grow clockwise.
 
+Also `IuiPathText` for text along a line, and `IuiCombinedShape` for shapes that cut each other. Every node takes `filter`, `shadow`, `blur`, `blend`, `clip` and `mask`, with the same result on every surface.
+
+## Working in a scene
+
+```ts
+import { IuiGroup, IuiRect, IuiStage, IuiTransformFrame, iuiChangeScene, iuiPanZoom } from "impactful-ui";
+
+const stage = new IuiStage({ width: 640, height: 360, label: "Floor plan" });
+const map = new IuiGroup();
+const desk = new IuiRect({ x: 80, y: 60, width: 120, height: 60, fill: "#0f766e", label: "Desk", role: "button" });
+map.add(desk);
+stage.add(map);
+stage.mount(document.querySelector<HTMLElement>("#plan")!);
+
+const view = iuiPanZoom(stage, map, { min: 0.5, max: 8 });
+view.fit(desk, { padding: 40, duration: 400 });
+
+const frame = new IuiTransformFrame(stage); // resize, turn and move by hand
+stage.add(frame);
+desk.on("click", () => void frame.attach(desk));
+
+const next = new IuiGroup();
+stage.add(next);
+iuiChangeScene(map, next, "wipe", { size: stage, toward: "left" }).play();
+```
+
+Give nodes that can be clicked a `label` and a `role`. They can then be reached with Tab, pressed with Enter or Space, and are read aloud, also on canvas.
+
 ## Mistakes to avoid
 
 - A stage without `label`. Nobody can guess what a canvas shows.

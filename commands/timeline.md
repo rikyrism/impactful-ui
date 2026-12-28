@@ -71,6 +71,23 @@ await iuiExpand(document.querySelector<HTMLElement>(".details")!, true);
 
 `iuiFlip` measures, runs the change, and glides from old to new places. Elements with the same `data-iui-key` count as one, even when they were replaced. Pass `size: false` for text, which would look squeezed.
 
+## Ready-made effects
+
+```ts
+import { IuiTimeline, iuiAccent, iuiAlong, iuiAnimateNative, iuiMarquee, iuiPlayText, iuiScramble, iuiTyping } from "impactful-ui";
+
+const title = document.querySelector<HTMLElement>("h1")!;
+iuiPlayText(title, iuiScramble("Made for you", { order: "center" }));
+iuiPlayText(document.querySelector<HTMLElement>(".prompt")!, iuiTyping(["fast", "calm"], { eraseLast: true }), { repeat: Infinity });
+iuiAccent(".save", "pop"); // pulse, pop, wiggle, shake, bounce, flash, highlight
+const logos = iuiMarquee(document.querySelector<HTMLElement>(".logos")!, { speed: 40 });
+document.querySelector(".pause")!.addEventListener("click", () => logos.pause());
+new IuiTimeline().to(iuiAlong(".plane", "M0 80 C80 0 160 0 240 80", { turn: true }), { progress: [0, 1] }, { duration: 1200 }).play();
+iuiAnimateNative(".card", { y: [12, 0], opacity: [0, 1] }, { duration: 300 }); // runs in the browser, smooth while scripts are busy
+```
+
+Screen readers get the finished text once, without the flicker.
+
 ## Mistakes to avoid
 
 - `setTimeout` chains. They cannot be reversed, sought or exported.

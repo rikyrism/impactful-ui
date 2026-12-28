@@ -13,6 +13,7 @@ Turns a scene module into files. The same input gives the same bytes on every ma
 ```sh
 impactful-ui export gif scene.mjs --out demo.gif --fps 25 --colors 64
 impactful-ui export frames scene.mjs --out frames --fps 30 --scale 2
+impactful-ui export gif scene.mjs --out soft.gif --shutter 0.5
 impactful-ui export sprites scene.mjs --out sheet --fps 12 --name spark
 ```
 
@@ -48,6 +49,35 @@ const address = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "image
 ```
 
 Pass `signal` to cancel and `onProgress` to show how far it is.
+
+`shutter` smears what moves fast, as a camera does: 0.5 looks like film. Every frame is then drawn `samples` times, 8 by default, so it takes that much longer.
+
+## Without holding up the page
+
+Build the scene inside a worker, and ask for the file from the page:
+
+```ts
+// export-worker.ts
+import { IuiRect, IuiStage, IuiTimeline, iuiServeExports } from "impactful-ui";
+
+iuiServeExports({
+  intro: ({ color }: { color: string }) => {
+    const stage = new IuiStage({ width: 320, height: 180, background: "#ffffff" });
+    const box = new IuiRect({ y: 70, width: 40, height: 40, fill: color });
+    stage.add(box);
+    return { stage, timeline: new IuiTimeline().to(box, { x: 280 }, { duration: 800 }) };
+  },
+});
+```
+
+```ts
+import { iuiAskExport } from "impactful-ui";
+
+const worker = new Worker(new URL("./export-worker.js", import.meta.url), { type: "module" });
+const bytes = await iuiAskExport(worker, { scene: "intro", format: "gif", input: { color: "#0f766e" }, options: { fps: 25 }, onProgress: (done, total) => console.log(done / total) });
+```
+
+`onSkipped` tells what could not be drawn, such as text. `renderer: "canvas"` in the options draws with the browser and its fonts instead. Workers of Node.js fit as well.
 
 ## Before you hand it over
 

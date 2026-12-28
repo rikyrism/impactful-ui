@@ -6,14 +6,14 @@ One package, ten modules and a React adapter. Each layer uses only the ones abov
 | --- | --- |
 | `core` | errors, math, seeded randomness, colours, mixing values, matrices, signals, scopes, the frame scheduler |
 | `physics` | springs, coasting, limits, `IuiMover` |
-| `vector` | paths, shapes, strokes, morphing, JSON clips |
+| `vector` | paths, shapes, strokes, morphing, combining, JSON clips |
 | `timeline` | easing, stagger, `IuiTimeline`, scrubbing, checks for jumps |
-| `scene2d` | nodes, canvas, SVG and software surfaces, pointers, `IuiStage` |
-| `spatial3d` | vectors, camera, solids, CSS and WebGL output |
+| `scene2d` | nodes, canvas, SVG and software surfaces, filters, pointers, keyboard access, SVG files, `IuiStage` |
+| `spatial3d` | vectors, camera, solids, swarms, particles, picking, CSS and WebGL output |
 | `math-anim` | scales, axes, plots, formulas, graphs |
-| `export` | palettes, GIF, PNG, sprite sheets, frame by frame rendering |
+| `export` | palettes, GIF, PNG, sprite sheets, frame by frame rendering, workers |
 | `craft` | contrast, themes, the motion guard, the audit |
-| `dom` | layout moves, scroll links, split text, gestures |
+| `dom` | layout moves, scroll links, text effects, marquees, gestures, sorting |
 | `react` | hooks and components, only through `impactful-ui/react` |
 
 ## Ideas that hold everywhere
@@ -39,7 +39,7 @@ scope.run(() => {
 scope.dispose(); // the mover and the observer are gone
 ```
 
-**Errors say what to do.** Wrong input throws an `IuiError` with a `code`: `invalid-argument`, `invalid-state`, `parse-failed`, `unsupported`, `aborted`, `timeout` or `cycle`.
+**Errors say what to do.** Wrong input throws an `IuiError` with a `code`: `invalid-argument`, `invalid-state`, `parse-failed`, `unsupported`, `aborted`, `timeout`, `cycle` or `failed`.
 
 ## Servers
 
