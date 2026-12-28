@@ -150,8 +150,8 @@ test("solids are closed, face outward and hold the right volume", () => {
     for (const edge of edges.keys()) assert.ok(edges.has(edge.split("-").reverse().join("-")), `open edge ${edge}`);
     const triangles = iuiTriangles(solid);
     let sum = 0;
-    for (let i = 0; i < triangles.length; i += 18) {
-      const p = [0, 6, 12].map((k) => iuiVec3(triangles[i + k], triangles[i + k + 1], triangles[i + k + 2]));
+    for (let i = 0; i < triangles.length; i += 24) {
+      const p = [0, 8, 16].map((k) => iuiVec3(triangles[i + k], triangles[i + k + 1], triangles[i + k + 2]));
       sum += iuiVec3Dot(p[0]!, iuiVec3Cross(p[1]!, p[2]!)) / 6;
     }
     near(sum, expected, tolerance + 0.01);

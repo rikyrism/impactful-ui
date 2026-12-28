@@ -811,6 +811,124 @@ check("an svg file looks the same after being read", async () => {
   }
 });
 
+/** The same world through the painter in a scene and through WebGL. */
+function bothWays(world: iui.IuiSpaceGroup, camera: iui.IuiCamera, kind: "webgl" | "webgl2" = "webgl2") {
+  const view = new iui.IuiSpaceView({ width: 240, height: 180, camera });
+  const nodes = [...world.children];
+  view.world.add(...nodes);
+  const stage = new iui.IuiStage({ ...SIZE, background: "#ffffff" });
+  stage.add(view);
+  const canvas = Object.assign(document.createElement("canvas"), SIZE);
+  canvas.style.cssText = "width:240px;height:180px";
+  room().append(canvas);
+  if (kind === "webgl") canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: true });
+  const space = new iui.IuiWebglSpace(canvas, view.world, camera);
+  space.render();
+  const read = () => {
+    const context = Object.assign(document.createElement("canvas"), SIZE).getContext("2d", { willReadFrequently: true })!;
+    context.drawImage(canvas, 0, 0, 240, 180);
+    return context.getImageData(0, 0, 240, 180).data;
+  };
+  return { stage, view, space, canvas, card: read(), read };
+}
+
+function chart(width = 64, height = 64, clear = false) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) data.set([(x / width) * 255, (y / height) * 255, (x >> 3) % 2 === (y >> 3) % 2 ? 220 : 40, clear && x < width / 2 ? 0 : 255], (y * width + x) * 4);
+  }
+  return { width, height, data };
+}
+
+check("textures look the same painted, in svg and with webgl", async () => {
+  const cases: [string, iui.IuiMesh[], iui.IuiCamera][] = [
+    ["floor", [new iui.IuiMesh({ geometry: iui.iuiPlaneGeometry(200, 200), rotateX: 68, y: 30, texture: chart() })], new iui.IuiCamera({ perspective: 260 })],
+    ["box", [new iui.IuiMesh({ geometry: iui.iuiBoxGeometry(80), rotateX: -25, rotateY: 35, texture: chart(50, 30) })], new iui.IuiCamera({ perspective: 400 })],
+    ["ball", [new iui.IuiMesh({ geometry: iui.iuiSphereGeometry(60), rotateY: 30, texture: chart() })], new iui.IuiCamera({ perspective: 500 })],
+    ["clear", [new iui.IuiMesh({ geometry: iui.iuiPlaneGeometry(120, 90), rotateY: 40, fill: "#0f766e", texture: chart(64, 64, true) })], new iui.IuiCamera({ perspective: 400 })],
+    ["open", [new iui.IuiMesh({ geometry: iui.iuiPlaneGeometry(120, 90), rotateY: 40, fill: null, texture: chart(64, 64, true) })], new iui.IuiCamera({ flat: true })],
+  ];
+  for (const [name, nodes, camera] of cases) {
+    for (const kind of ["webgl2", "webgl"] as const) {
+      const { stage, space, card } = bothWays(new iui.IuiSpaceGroup({ children: nodes }), camera, kind);
+      const software = stage.toPixels();
+      equal(software.skipped, []);
+      const { mean, far } = difference(card, software.data);
+      space.dispose();
+      near(mean, 0, 4, `${name} ${kind}: mean difference`);
+      near(far, 0, 0.03, `${name} ${kind}: share of pixels far off`);
+      if (kind === "webgl") continue;
+      for (const output of ["canvas", "svg"]) {
+        const context = Object.assign(document.createElement("canvas"), SIZE).getContext("2d", { willReadFrequently: true })!;
+        if (output === "canvas") stage.renderToContext(context);
+        else {
+          const image = new Image();
+          image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(stage.toSvg())}`;
+          await image.decode();
+          context.drawImage(image, 0, 0);
+        }
+        const seen = difference(context.getImageData(0, 0, 240, 180).data, software.data);
+        near(seen.mean, 0, 4, `${name} ${output}: mean difference`);
+      }
+    }
+  }
+});
+
+check("swarms and particles look the same painted and with webgl", () => {
+  const camera = new iui.IuiCamera({ perspective: 500, x: 60, y: -40 });
+  const place = (i: number) => ({ ...iui.iuiGridLayout(6, 34, 34)(i, 24), rotateX: i * 20, rotateY: i * 33, scale: 0.6 + (i % 3) * 0.2, scaleX: i % 4 ? 1 : -0.8, fill: i % 2 ? "#be123c" : "#0ea5e9" });
+  for (const kind of ["webgl2", "webgl"] as const) {
+    const swarm = new iui.IuiSwarm({ geometry: iui.iuiBoxGeometry(18), count: 24, place });
+    const { stage, space, card } = bothWays(new iui.IuiSpaceGroup({ children: [swarm] }), camera, kind);
+    const { mean, far } = difference(card, stage.toPixels().data);
+    space.dispose();
+    near(mean, 0, 4.5, `${kind}: mean difference`);
+    near(far, 0, 0.04, `${kind}: share far off`);
+  }
+  const dots = new iui.IuiParticles({ y: 60, time: 1500, spray: { rate: 60, burst: 20, life: [1000, 2000], speed: [40, 120], spread: 60, size: [16, 6], opacity: [1, 0.3], colors: ["#f59e0b", "#7c3aed"] } });
+  const { stage, space, card } = bothWays(new iui.IuiSpaceGroup({ children: [dots] }), camera);
+  const { mean, far } = difference(card, stage.toPixels().data);
+  equal(dots.particles.length > 40, true, "many dots");
+  space.dispose();
+  near(mean, 0, 2, "dots: mean difference");
+  near(far, 0, 0.02, "dots: share far off");
+});
+
+check("solids are clicked on a webgl canvas and in a scene", async () => {
+  const mesh = new iui.IuiMesh({ geometry: iui.iuiBoxGeometry(60), x: 40, rotateY: 30, texture: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#f00"/></svg>')}` });
+  const group = new iui.IuiSpaceGroup({ children: [mesh] });
+  const log: string[] = [];
+  for (const type of ["enter", "leave", "click"] as const) mesh.on(type, (event) => void log.push(`${type}${event.hit?.face ?? ""}`));
+  const { stage, view, space, canvas, read } = bothWays(new iui.IuiSpaceGroup({ children: [group] }), new iui.IuiCamera());
+  group.on("click", () => void log.push("group"));
+  const go = (element: Element) => {
+    const { left, top } = element.getBoundingClientRect();
+    press(element, "pointermove", left + 20, top + 20);
+    press(element, "pointermove", left + 160, top + 90);
+    press(element, "pointerdown", left + 160, top + 90);
+    press(element, "pointerup", left + 161, top + 90);
+    press(element, "pointermove", left + 5, top + 5);
+  };
+  await space.loaded();
+  shots.textured = canvas.toDataURL();
+  equal([...read().slice((90 * 240 + 150) * 4, (90 * 240 + 150) * 4 + 3)].slice(1), [0, 0], "loaded picture");
+  go(canvas);
+  equal(space.pick({ x: 160, y: 90 })!.node === mesh, true);
+  const once = log.splice(0);
+  equal(once.map((entry) => entry.replace(/\d/, "")), ["enter", "click", "group", "leave"], "webgl");
+  space.dispose();
+  stage.mount(room(), { fit: "none" });
+  await stage.loaded();
+  go(stage.element!);
+  equal(log, once, "scene");
+  equal(view.pickNode({ x: 160, y: 90 }) === mesh, true);
+  await frames(2);
+  const { data } = stage.element instanceof HTMLCanvasElement ? stage.element.getContext("2d")!.getImageData(0, 0, stage.element.width, stage.element.height) : { data: [] };
+  const middle = (Math.round(stage.element!.clientHeight / 2) * stage.element!.clientWidth + 150) * 4;
+  if (devicePixelRatio === 1) equal([data[middle + 1], data[middle + 2]], [0, 0], "picture on the canvas");
+  stage.unmount();
+});
+
 check("a text script plays, is heard once and leaves no trace", async () => {
   const place = room("<p>Read <b>this</b></p>").firstElementChild as HTMLElement;
   const before = place.innerHTML;
