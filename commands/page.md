@@ -12,20 +12,23 @@ A website, landing page or screen that people can use. Graphics and motion serve
 
 ```sh
 impactful-ui page start --out my-site --name "My site" --accent "#0f766e"
+impactful-ui page choose
+impactful-ui page answer
 ```
 
-It writes `index.html`, `theme.css`, `style.css` and `main.ts`: readable without scripts, responsive, light and dark. It never overwrites a file. In a project that has pages already, follow its structure and skip this.
+`page start` writes `index.html`, `theme.css`, `style.css` and `main.ts`: readable without scripts, responsive, light and dark. It never overwrites a file. In a project that has pages already, follow its structure and skip this. `page choose` and `page answer` let the user pick a direction in the browser.
 
 ## Steps
 
 1. **Settle the brief.** Who comes, what they want to do, and what should happen at the end. Ask when that is missing. Everything else can be a sensible guess that you name.
-2. **Collect what is real**: product, screenshots, photos, prices, words. What is missing gets a visible placeholder and goes on a list for the user. Never invent customers, numbers or quotes.
-3. **Plan before code.** One line per section: its point, and what proves it. A section without either is left out. Show the plan when the page is large.
-4. **Choose a look that belongs to the subject**: one typeface with character, one accent, one recurring idea. The theme comes from [craft](craft.md).
-5. **Write the HTML first.** It has to make sense without styles and scripts.
-6. **Lay it out from 360 pixels upwards**, then for wide screens. Change the rhythm between sections.
-7. **Add motion last**, at most one focal moment per view.
-8. **Look at it** at 360 and 1440 wide, light and dark, by keyboard and with less motion. Run `audit` on the source and fix what is true.
+2. **Choose the look together** when there is none yet, or a new one is wanted: three directions as real previews on a local page, where the user picks one. How is in [choosing a look](../references/choosing-a-look.md). Write no page before the answer.
+3. **Collect what is real**: product, screenshots, photos, prices, words. What is missing gets a visible placeholder and goes on a list for the user. Never invent customers, numbers or quotes.
+4. **Plan before code.** One line per section: its point, and what proves it. A section without either is left out. Show the plan when the page is large.
+5. **Set up the look**: one typeface with character, one accent, one recurring idea. The theme comes from [craft](craft.md).
+6. **Write the HTML first.** It has to make sense without styles and scripts.
+7. **Lay it out from 360 pixels upwards**, then for wide screens. Change the rhythm between sections.
+8. **Add motion last**, at most one focal moment per view.
+9. **Use it**: run [check](check.md) on the running page and `audit` on the source, open the pictures, and try it by keyboard and with less motion. Fix what is true.
 
 ## What the first view needs
 
