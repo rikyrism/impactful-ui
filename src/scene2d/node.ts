@@ -15,7 +15,7 @@ import { type IuiImpact, IUI_VALUES, iuiAssignProps, iuiDefineProps } from "../c
 import type { IuiPath } from "../vector/path.ts";
 import { type IuiFilter, type IuiShadow, iuiParseFilter, iuiReadShadow } from "./filter.ts";
 import type { IuiPointerEvents } from "./pointer.ts";
-import { type IuiAccess, type IuiBlend, type IuiSurface, iuiWithGroup } from "./surface.ts";
+import { type IuiAccess, type IuiBlend, type IuiMaskMode, type IuiSurface, iuiWithGroup } from "./surface.ts";
 
 export interface IuiNodeOptions {
   name?: string;
@@ -33,6 +33,8 @@ export interface IuiNodeOptions {
   visible?: boolean;
   blend?: IuiBlend;
   clip?: IuiPath | null;
+  mask?: IuiNode | null;
+  maskMode?: IuiMaskMode;
   blur?: number;
   shadow?: IuiShadow | string | null;
   filter?: string;
@@ -65,6 +67,13 @@ export abstract class IuiNode {
   declare blend: IuiBlend;
   /** Cuts the content to an outline in local coordinates. */
   declare clip: IuiPath | null;
+  /**
+   * Shows the node only where another one is painted. The other node lies in the same
+   * coordinates as the content and must not be part of the scene itself.
+   */
+  declare mask: IuiNode | null;
+  /** Whether the opacity or the brightness of the mask counts, or the opposite. */
+  declare maskMode: IuiMaskMode;
   /** Softness in local units. */
   declare blur: number;
   /** Shadow of everything that is painted, as in CSS: `"0 4px 12px #0004"`. Boxes and hits leave it out. */
@@ -87,6 +96,8 @@ export abstract class IuiNode {
   name = "";
   readonly [IUI_VALUES]: Record<string, unknown> = {};
   #parent: IuiGroup | null = null;
+  #cover: IuiNode | null = null;
+  readonly #covers = new Set<IuiNode>();
   #matrix: IuiMatrix | null = null;
   #events: IuiEmitter<IuiPointerEvents> | null = null;
   #filters: { filter: string; blur: number; shadow: unknown; list: IuiFilter[] } | null = null;
@@ -195,16 +206,36 @@ export abstract class IuiNode {
   }
 
   draw(surface: IuiSurface): void {
-    const { opacity, blend, clip } = this;
+    const { opacity, blend, clip, mask, maskMode: mode } = this;
     if (!this.visible || opacity <= 0) return;
-    const state = { matrix: this.matrix, opacity, blend, clip: clip && { path: clip }, isolate: this.layers > 1, blends: this.blends, filters: this.filters, ...(this.label === "" ? {} : { access: this.access }) };
+    const state = { matrix: this.matrix, opacity, blend, clip: clip && { path: clip }, mask: mask && { mode, draw: (onto: IuiSurface) => mask.draw(onto) }, isolate: this.layers > 1, blends: this.blends, filters: this.filters, ...(this.label === "" ? {} : { access: this.access }) };
     iuiWithGroup(surface, state, () => this.paint(surface));
   }
 
   /** Marks the node as changed. Properties do this on their own; call it after changing data in place. */
   changed(impact: IuiImpact = "shape"): void {
     if (impact === "place") this.#matrix = null;
-    for (let node: IuiNode | null = this; node; node = node.#parent) node.onDescendantChange(this);
+    // Called once before the fields exist, by the base class.
+    if (#covers in this && this.mask !== this.#cover) this.#swapCover();
+    for (let node: IuiNode | null = this; node; node = node.#parent) {
+      node.onDescendantChange(this);
+      // What serves as a mask is seen through the nodes that it covers.
+      if (#covers in node) for (const covered of node.#covers) covered.changed("paint");
+    }
+  }
+
+  #swapCover(): void {
+    const { mask } = this;
+    for (let node = mask; node; node = node.mask) {
+      for (let owner: IuiNode | null = this; owner; owner = owner.#parent) {
+        if (node !== owner) continue;
+        this.mask = this.#cover;
+        throw new IuiError("invalid-argument", "a node cannot be masked by itself or by what it is part of");
+      }
+    }
+    if (this.#cover) this.#cover.#covers.delete(this);
+    this.#cover = mask;
+    if (mask) mask.#covers.add(this);
   }
 
   /** Hook for owners such as a stage. */
@@ -256,6 +287,8 @@ iuiDefineProps(IuiNode, "paint", {
   visible: true,
   blend: "normal",
   clip: null,
+  mask: null,
+  maskMode: "alpha",
   blur: 0,
   shadow: null,
   filter: "",
