@@ -26,7 +26,33 @@
 
 No runtime dependencies. Works on servers. Uses only what you import: a spring adds about 1 kB, a timeline about 14 kB, a scene about 24 kB, all compressed.
 
-## Install
+## Install in a coding agent
+
+This adds the skill: your agent learns when to use which part, and can run the tools and the audit. It needs Node 22.18 or newer, and no build.
+
+**Any agent.** Asks where to install. Works for Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Windsurf, Cline and many more:
+
+```sh
+npx skills add rikyrism/impactful-ui -g
+```
+
+Leave out `-g` to add it to the current project only. To skip the questions, name the agent, as in `-a codex -y`.
+
+**Or with what your agent brings along.** Codex has no row, because its plugins do not load a skill from the root of a repository. Use the line above there.
+
+| Agent | Install |
+| --- | --- |
+| Claude Code | `/plugin marketplace add rikyrism/impactful-ui`<br>`/plugin install impactful-ui@impactful-ui` |
+| GitHub Copilot CLI | `copilot plugin marketplace add rikyrism/impactful-ui`<br>`copilot plugin install impactful-ui@impactful-ui` |
+| Gemini CLI | `gemini skills install https://github.com/rikyrism/impactful-ui.git` |
+
+Choose one way per agent, or the skill shows up twice. Then start a new session and ask for what you need:
+
+> Use impactful-ui to audit this page and fix what it finds.
+
+To update, run `npx skills update -g`, or the update command of your agent's plugins.
+
+## Install as a library
 
 The package is not on the npm registry yet. Install it from this repository:
 
@@ -89,20 +115,6 @@ npx impactful-ui help
 ```
 
 Add `--json` to any command. The audit also writes SARIF and annotations for GitHub Actions.
-
-## As a skill for coding agents
-
-[SKILL.md](SKILL.md) tells an agent which guide to read for which task. It runs from the sources, without a build, on Node 22.18 or newer. Clone the repository once and link it where your agent looks for skills:
-
-```sh
-git clone https://github.com/rikyrism/impactful-ui ~/impactful-ui
-
-mkdir -p ~/.claude/skills && ln -s ~/impactful-ui ~/.claude/skills/impactful-ui   # Claude Code
-mkdir -p ~/.codex/skills && ln -s ~/impactful-ui ~/.codex/skills/impactful-ui     # Codex CLI
-mkdir -p ~/.gemini/skills && ln -s ~/impactful-ui ~/.gemini/skills/impactful-ui   # Gemini CLI
-```
-
-These folders belong to the agents and can change between versions. Their own documentation has the last word.
 
 ## Documents
 
