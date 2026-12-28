@@ -127,6 +127,21 @@ function composeTransform({ parts, base }: TransformState): string {
   return (text + base).trim();
 }
 
+/**
+ * Styles that show the given values without animating them, for markup made on a server.
+ * Takes the same names as a timeline, such as `x`, `scale` and `opacity`.
+ */
+export function iuiRestingStyle(values: Readonly<Record<string, IuiValue>>, transform = ""): Record<string, string> {
+  const parts = new Map(Object.entries(values).filter(([key]) => TRANSFORM_PARTS.has(key)));
+  const style: Record<string, string> = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (!parts.has(key)) style[key] = typeof value === "number" && !UNITLESS.has(key) && !key.startsWith("--") ? `${value}px` : String(value);
+  }
+  const moved = composeTransform({ parts, base: transform, inline: transform });
+  if (moved) style.transform = moved;
+  return style;
+}
+
 /** Path data is an attribute: as a style it would need another notation. */
 const isStyle = (element: StyledElement, key: string) => key.startsWith("--") || (key !== "d" && key in element.style);
 
