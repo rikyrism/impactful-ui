@@ -37,16 +37,17 @@
 | | |
 | --- | --- |
 | **Springs and timelines** | Movement that can be interrupted, reversed, scrubbed and tied to scrolling |
-| **2D scenes** | The same picture on canvas, in SVG and as plain pixels |
-| **3D** | With CSS, WebGL or inside a 2D scene, from the same nodes |
-| **Vector work** | Measuring, trimming and morphing paths, and a player for JSON clips |
+| **2D scenes** | The same picture on canvas, in SVG and as plain pixels, with filters, masks, zooming and keyboard access |
+| **3D** | With CSS, WebGL or inside a 2D scene: solids, textures, thousands of copies, particles and pointer events |
+| **Vector work** | Measuring, morphing, joining and cutting paths, reading SVG files, and a player for JSON clips |
 | **Math** | Plots, graphs and formulas that change step by step |
-| **Export** | GIF, PNG frames and sprite sheets, byte for byte the same on every run |
+| **Export** | GIF, PNG frames and sprite sheets, with motion blur, in a worker, byte for byte the same on every run |
 | **Themes** | Readable light and dark colours from one brand colour |
 | **Audit** | 36 rules that find problems in CSS, HTML and components |
-| **Page helpers and React** | Layout moves, split text, dragging, visibility, hooks |
+| **Page effects** | Layout moves, typing and scrambled text, marquees, accents, sortable lists, pinch to zoom |
+| **React** | Hooks, scenes, and components that move between named states |
 
-Works on servers. You only ship what you import: a spring adds about 1 kB, a timeline about 14 kB, a scene about 24 kB, all compressed.
+Works on servers. You only ship what you import: a spring adds about 1 kB, a timeline about 15 kB, a scene about 30 kB, all compressed.
 
 ## Install
 
@@ -158,7 +159,7 @@ As a plugin in Claude Code, every part also has its own command. Type `/impactfu
 | `/impactful-ui:scene2d` | Draw and animate a scene on canvas or as SVG |
 | `/impactful-ui:spatial3d` | Place things in 3D space with cameras, solids and layouts |
 | `/impactful-ui:timeline` | Put motion in order with sequences, stagger, scroll and layout moves |
-| `/impactful-ui:vector` | Measure, trim and morph SVG paths, or play JSON clips |
+| `/impactful-ui:vector` | Measure, morph and combine SVG paths, or play JSON clips |
 
 Added with `npx skills`, it is a single command: `/impactful-ui` in Claude Code, `$impactful-ui` in Codex.
 
@@ -212,6 +213,22 @@ new IuiTimeline({ repeat: Infinity, alternate: true }).to(dot, { x: 290 }, { dur
 </details>
 
 <details>
+<summary><b>A list that people can sort</b></summary>
+<br>
+
+```ts
+import { iuiSortable } from "impactful-ui";
+
+iuiSortable(document.querySelector<HTMLElement>("#tasks")!, {
+  onSort: ({ from, to }) => console.log(`moved from ${from} to ${to}`),
+});
+```
+
+Works with a mouse, with fingers and with the keyboard.
+
+</details>
+
+<details>
 <summary><b>React</b></summary>
 <br>
 
@@ -221,6 +238,31 @@ import { useIuiSpring, useIuiStyle } from "impactful-ui/react";
 export function Panel({ open }: { open: boolean }) {
   const x = useIuiSpring(open ? 0 : -240);
   return <aside {...useIuiStyle<HTMLElement>(x, (value) => ({ translate: `${value}px` }))}>Menu</aside>;
+}
+```
+
+Or name the states, and let everything inside follow one after the other:
+
+```tsx
+import { IuiMotion, type IuiMotionStates } from "impactful-ui/react";
+
+const list: IuiMotionStates = {
+  open: { to: { opacity: 1 }, timing: { stagger: 40 } },
+  closed: { to: { opacity: 0 }, timing: { when: "after" } },
+};
+const item: IuiMotionStates = {
+  open: { to: { opacity: 1, y: 0 } },
+  closed: { to: { opacity: 0, y: 8 }, timing: { duration: 150 } },
+};
+
+export function Menu({ open, entries }: { open: boolean; entries: string[] }) {
+  return (
+    <IuiMotion as="ul" state={open ? "open" : "closed"} goneIn="closed" states={list}>
+      {entries.map((entry) => (
+        <IuiMotion as="li" key={entry} states={item}>{entry}</IuiMotion>
+      ))}
+    </IuiMotion>
+  );
 }
 ```
 
@@ -252,9 +294,9 @@ Add `--json` to any command. The audit also writes SARIF and annotations for Git
 
 ## Limits
 
-- This is version 0.1. Names can still change, see [the changelog](CHANGELOG.md).
+- This is version 0.2. Names can still change, see [the changelog](CHANGELOG.md).
 - Without a browser, text and pictures from addresses are not drawn. The tools say so when it happens.
-- JSON clips play without scripts, effects, 3D layers and text along paths. `IuiVectorClip` lists what it leaves out.
+- JSON clips play without scripts, 3D layers and the rarer effects. `IuiVectorClip` lists what it leaves out.
 - The audit reads code and does not open pages. It stays silent when it cannot be sure.
 - Browser checks run in Chrome. Firefox and Safari are not covered by automated checks yet.
 
