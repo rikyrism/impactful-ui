@@ -6,7 +6,9 @@ disable-model-invocation: true
 
 # audit
 
-Finds problems in CSS, SCSS, HTML, JSX, TSX, Vue, Svelte and Astro files. Read only: it changes nothing.
+Finds problems in CSS, SCSS, HTML, JSX, TSX, Vue, Svelte and Astro files, and in styles and templates within JavaScript and TypeScript. Text in plain quotes is passed over. Read only: it changes nothing.
+
+Run it on the source and not on the finished build, where files are joined and names are lost.
 
 ## Commands
 

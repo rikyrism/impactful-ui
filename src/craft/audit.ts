@@ -2,7 +2,7 @@ import { iuiTryParseColor } from "../core/color.ts";
 import { IuiError } from "../core/errors.ts";
 import { iuiHash } from "../core/random.ts";
 import { type CssSheet, readCss } from "./css-reader.ts";
-import { readMarkup } from "./markup-reader.ts";
+import { readMarkup, hideShownCode } from "./markup-reader.ts";
 import { type AuditFile, type AuditProject, IUI_AUDIT_RULES, type IuiAuditRule, type IuiSeverity, isDarkLook } from "./rules.ts";
 
 export interface IuiAuditSource {
@@ -96,8 +96,9 @@ interface InlineWaiver {
   reason: string;
 }
 
-function readInlineWaivers(text: string): InlineWaiver[] {
-  if (!text.includes("iui-allow")) return [];
+function readInlineWaivers({ path, text: source }: IuiAuditSource): InlineWaiver[] {
+  if (!source.includes("iui-allow")) return [];
+  const text = STYLES.test(path) ? source : hideShownCode(source, CODE.test(path));
   return text.split("\n").flatMap((content, i) => {
     const match = /iui-allow(-file)?[ \t]+([\w-]+(?:[ \t]*,[ \t]*[\w-]+)*)/.exec(content);
     if (!match) return [];
@@ -174,7 +175,7 @@ export function iuiAudit(sources: readonly IuiAuditSource[], config: IuiAuditCon
   const unusedInline: IuiWaiver[] = [];
   let waived = 0;
   files.forEach((file, i) => {
-    const allowed = readInlineWaivers(chosen[i]!.text);
+    const allowed = readInlineWaivers(chosen[i]!);
     for (const rule of IUI_AUDIT_RULES) {
       const severity = rules[rule.id] ?? rule.severity;
       if (severity === "off") continue;

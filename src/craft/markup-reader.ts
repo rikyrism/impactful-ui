@@ -38,6 +38,23 @@ const KNOWN = new Set(
     "table tbody td template textarea tfoot th thead time title tr u ul var video wbr").split(" "),
 );
 
+/** Closed strings in quotes, as places in the text. An apostrophe within a word begins none. */
+function findStrings(text: string): [from: number, to: number][] {
+  return Array.from(text.matchAll(/(?<![\w\\])(["'])(?:(?!\1)[^\\\n]|\\.)*\1/g), ({ index, 0: found }) => [index, index + found.length]);
+}
+
+const blank = (text: string) => text.replace(/[^\n]/g, " ");
+
+/** Blanks code that a page only shows to its readers, so that nothing in it counts as a note for the audit. */
+export function hideShownCode(source: string, code: boolean): string {
+  if (code) return source.replace(/(?<![\w\\])(["'])(?:(?!\1)[^\\\n]|\\.)*\1/g, blank);
+  return source.replace(/<!--[\s\S]*?-->|<(style|script)\b[\s\S]*?<\/\1\s*>|<(pre|code|samp|textarea)\b[\s\S]*?<\/\2\s*>/gi, (found, _kept, shown?: string) => {
+    if (!shown) return found;
+    // A comment of the page itself stays one, even there.
+    return shown.toLowerCase() === "textarea" ? blank(found) : found.split(/(<!--[\s\S]*?-->)/).map((part, i) => (i % 2 ? part : blank(part))).join("");
+  });
+}
+
 /**
  * Finds elements in HTML, component files and JSX. In code only real page elements count,
  * so generic types and comparisons are not mistaken for tags.
@@ -49,6 +66,8 @@ export function readMarkup(source: string, code: boolean): Markup {
   const components: MarkupElement[] = [];
   const styles: MarkupStyle[] = [];
   const open: MarkupElement[] = [];
+  const strings = code ? findStrings(text) : [];
+  let nextString = 0;
   const effort = { left: 200_000 + text.length * 20 };
   let lower: string | null = null;
   const closed = new Set(Array.from(text.matchAll(/<\/([A-Za-z][\w.:-]*)/g), ([, name]) => name));
@@ -64,6 +83,12 @@ export function readMarkup(source: string, code: boolean): Markup {
     holder.text = `${holder.text}${words}`.replace(/\s+/g, " ");
   };
   for (let at = text.indexOf("<"); at >= 0; at = text.indexOf("<", at)) {
+    while (nextString < strings.length && strings[nextString]![1] <= at) nextString++;
+    if (strings[nextString] && strings[nextString]![0] < at) {
+      // Text in quotes may never become part of a page.
+      at = strings[nextString]![1];
+      continue;
+    }
     const closing = /^<\/([a-zA-Z][\w.:-]*)\s*>/.exec(text.slice(at, at + 80));
     if (closing) {
       const index = open.findLastIndex((element) => element.tag === closing[1]!.toLowerCase());
