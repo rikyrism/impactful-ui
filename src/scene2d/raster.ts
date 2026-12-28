@@ -10,6 +10,7 @@ import {
   iuiMatrixMultiply,
 } from "../core/matrix.ts";
 import type { IuiPath } from "../vector/path.ts";
+import { iuiActiveFilters, iuiFilterPixels, iuiFiltersInPixels } from "./filter.ts";
 import {
   type IuiBlend,
   type IuiFillRule,
@@ -56,6 +57,8 @@ interface Frame {
   clip: Float32Array | null;
   layer: Layer;
   blend: IuiBlend;
+  /** Clip that has to wait until the filters are done. */
+  cut?: Float32Array | null;
 }
 
 /**
@@ -124,6 +127,11 @@ export class IuiRasterSurface implements IuiSurface {
       });
       this.#clip = cover;
     }
+    if (iuiActiveFilters(state.filters).length > 0) {
+      // Filters see the whole content. What clips it is laid over the result.
+      this.#stack[this.#stack.length - 1]!.cut = this.#clip;
+      this.#clip = null;
+    }
   }
 
   pop(): void {
@@ -132,6 +140,10 @@ export class IuiRasterSurface implements IuiSurface {
     const { state } = frame;
     const content = this.#layer;
     if (content !== frame.layer) {
+      const filters = iuiActiveFilters(state.filters);
+      if (filters.length > 0) content.color = iuiFilterPixels(content.color, this.width, this.height, iuiFiltersInPixels(filters, this.#matrix));
+      const { cut } = frame;
+      if (cut) for (let i = 0; i < content.color.length; i++) content.color[i]! *= cut[i >> 2]!;
       if (state.mask) {
         const cover = this.#newLayer();
         this.#layer = cover;

@@ -4,6 +4,7 @@ import { IuiError } from "../core/errors.ts";
 import { iuiRound } from "../core/math.ts";
 import type { IuiBox, IuiMatrix } from "../core/matrix.ts";
 import type { IuiPath } from "../vector/path.ts";
+import { type IuiFilter, iuiActiveFilters } from "./filter.ts";
 import {
   type IuiFillRule,
   type IuiGroupState,
@@ -43,6 +44,16 @@ const node = (tag: string, attributes: Attributes = {}, children: IuiSvgNode["ch
 
 const matrixText = (matrix: IuiMatrix) => `matrix(${matrix.map((value) => short(value, 6)).join(" ")})`;
 
+/** Area large enough for whatever a drawing holds. */
+const FLOOD = { x: "-10000", y: "-10000", width: "30000", height: "30000" };
+
+function filterStep(filter: IuiFilter): IuiSvgNode {
+  if (filter.type === "blur") return node("feGaussianBlur", { stdDeviation: filter.radius });
+  if (filter.type === "color") return node("feColorMatrix", { type: "matrix", values: [...filter.matrix, 0, 0, 0, 1, 0].map((value) => iuiRound(value, 5)).join(" ") });
+  const { x, y, blur, color } = filter;
+  return node("feDropShadow", { dx: x, dy: y, stdDeviation: blur / 2, ...colorAttributes("flood-color", "flood-opacity", color) });
+}
+
 export class IuiSvgSurface implements IuiSurface {
   #prefix: string;
   #defs = new Map<string, IuiSvgNode>();
@@ -68,6 +79,8 @@ export class IuiSvgSurface implements IuiSurface {
       const shape = node("path", { d: this.#data(clip.path) || "M0 0", "clip-rule": clip.rule });
       inner.attributes["clip-path"] = this.#define(node("clipPath", {}, [shape]));
     }
+    const filters = iuiActiveFilters(state.filters);
+    if (filters.length > 0) inner.attributes.filter = this.#define(node("filter", { filterUnits: "userSpaceOnUse", ...FLOOD, "color-interpolation-filters": "sRGB" }, filters.map(filterStep)));
     if (mask) {
       const cover = new IuiSvgSurface(`${this.#prefix}-m${this.#defs.size}`);
       cover.#zooms = [this.#zooms[this.#zooms.length - 1]!];
@@ -76,15 +89,14 @@ export class IuiSvgSurface implements IuiSurface {
       const content = cover.#root.children;
       const luma = mask.mode.endsWith("luma");
       for (const [key, value] of cover.#defs) this.#defs.set(`${cover.#prefix}/${key}`, value);
-      const flood = { x: "-10000", y: "-10000", width: "30000", height: "30000" };
       const flipped = luma
         ? node("g", { style: "filter:invert(1)" }, content)
         : node("g", { style: "filter:brightness(0)" }, content);
-      const children = inverse ? [node("rect", { ...flood, fill: "#fff" }), flipped] : content;
+      const children = inverse ? [node("rect", { ...FLOOD, fill: "#fff" }), flipped] : content;
       inner.attributes.mask = this.#define(
         node(
           "mask",
-          { maskUnits: "userSpaceOnUse", ...flood, style: `mask-type:${luma || inverse ? "luminance" : "alpha"}` },
+          { maskUnits: "userSpaceOnUse", ...FLOOD, style: `mask-type:${luma || inverse ? "luminance" : "alpha"}` },
           children,
         ),
       );

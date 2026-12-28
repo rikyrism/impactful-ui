@@ -1,6 +1,7 @@
 import { IuiError } from "../core/errors.ts";
-import type { IuiBox } from "../core/matrix.ts";
+import { type IuiBox, iuiMatrixMultiply } from "../core/matrix.ts";
 import type { IuiPath } from "../vector/path.ts";
+import { type IuiPixelFilter, iuiActiveFilters, iuiFilterPixels, iuiFilterReach, iuiFiltersInPixels } from "./filter.ts";
 import {
   type IuiFillRule,
   type IuiGroupState,
@@ -34,7 +35,13 @@ interface Frame {
   state: IuiGroupState;
   parent: IuiContext2D;
   buffer: IuiContext2D | null;
+  filters: IuiPixelFilter[];
+  /** Extra room around the buffer, for content that filters pull in from outside. */
+  room: number;
 }
+
+/** Longest reach beyond the picture that filters are given, in pixels. */
+const MOST_ROOM = 400;
 
 export class IuiCanvasSurface implements IuiSurface {
   #ctx: IuiContext2D;
@@ -51,39 +58,53 @@ export class IuiCanvasSurface implements IuiSurface {
   push(state: IuiGroupState): void {
     const parent = this.#ctx;
     const { opacity = 1, blend = "normal", clip, matrix } = state;
-    const buffer = iuiNeedsLayer(state) ? this.#borrow() : null;
-    this.#stack.push({ state, parent, buffer });
+    let filters: IuiPixelFilter[] = [];
+    const active = iuiActiveFilters(state.filters);
+    if (active.length > 0) {
+      const { a, b, c, d } = parent.getTransform();
+      filters = iuiFiltersInPixels(active, matrix ? iuiMatrixMultiply([a, b, c, d, 0, 0], matrix) : [a, b, c, d, 0, 0]);
+    }
+    const room = Math.min(MOST_ROOM, iuiFilterReach(filters));
+    const buffer = iuiNeedsLayer(state) ? this.#borrow(room) : null;
+    this.#stack.push({ state, parent, buffer, filters, room });
     const ctx = buffer ?? parent;
     ctx.save();
     if (buffer) {
-      buffer.setTransform(parent.getTransform());
+      const { a, b, c, d, e, f } = parent.getTransform();
+      buffer.setTransform(a, b, c, d, e + room, f + room);
       this.#ctx = buffer;
     } else {
       ctx.globalAlpha *= Math.min(1, Math.max(0, opacity));
       if (blend !== "normal") ctx.globalCompositeOperation = blend === "add" ? "lighter" : blend;
     }
     if (matrix) ctx.transform(...(matrix as [number, number, number, number, number, number]));
-    if (clip) {
-      ctx.beginPath();
-      clip.path.trace(ctx);
-      ctx.clip(clip.rule ?? "nonzero");
-    }
+    // Filters need the whole content, so its clip is laid over the result.
+    if (clip && filters.length === 0) cutTo(ctx, clip);
   }
 
   pop(): void {
     const frame = this.#stack.pop();
     if (!frame) throw new IuiError("invalid-state", "pop() without a matching push()");
-    const { state, parent, buffer } = frame;
+    const { state, parent, filters, room } = frame;
+    let { buffer } = frame;
     if (!buffer) {
       parent.restore();
       return;
     }
-    const { opacity = 1, blend = "normal", mask } = state;
+    const { opacity = 1, blend = "normal", mask, clip } = state;
+    const place = buffer.getTransform();
+    if (filters.length > 0) {
+      buffer.restore();
+      buffer = this.#filtered(buffer, filters);
+      buffer.save();
+      buffer.setTransform(place);
+    }
     if (mask) {
+      this.#ctx = buffer;
       const cover = this.#borrow();
       if (cover) {
         cover.save();
-        cover.setTransform(buffer.getTransform());
+        cover.setTransform(place);
         this.#ctx = cover;
         mask.draw(this);
         cover.restore();
@@ -99,12 +120,41 @@ export class IuiCanvasSurface implements IuiSurface {
     buffer.restore();
     this.#ctx = parent;
     parent.save();
+    if (clip && filters.length > 0) {
+      if (state.matrix) parent.transform(...(state.matrix as [number, number, number, number, number, number]));
+      cutTo(parent, clip);
+    }
     parent.resetTransform();
     parent.globalAlpha *= Math.min(1, Math.max(0, opacity));
     if (blend !== "normal") parent.globalCompositeOperation = blend === "add" ? "lighter" : blend;
-    parent.drawImage(buffer.canvas, 0, 0);
+    parent.drawImage(buffer.canvas, -room, -room);
     parent.restore();
     this.#spare.push(buffer);
+  }
+
+  /** Runs the filters one after the other, each from one buffer into the next. */
+  #filtered(content: IuiContext2D, filters: readonly IuiPixelFilter[]): IuiContext2D {
+    let current = content;
+    for (const filter of filters) {
+      this.#ctx = current;
+      const next = this.#borrow();
+      if (!next) return current;
+      next.save();
+      if (filter.type === "shadow") {
+        next.shadowColor = filter.color;
+        next.shadowBlur = filter.x + filter.y;
+        next.shadowOffsetX = filter.dx;
+        next.shadowOffsetY = filter.dy;
+        next.drawImage(current.canvas, 0, 0);
+      } else if ("filter" in next && (filter.type === "color" || Math.abs(filter.x - filter.y) < 0.02 * filter.x)) {
+        next.filter = filter.type === "color" ? filter.css : `blur(${filter.x}px)`;
+        next.drawImage(current.canvas, 0, 0);
+      } else filterByHand(current, next, filter);
+      next.restore();
+      this.#spare.push(current);
+      current = next;
+    }
+    return current;
   }
 
   fill(path: IuiPath, paint: IuiPaint, rule: IuiFillRule = "nonzero"): void {
@@ -178,9 +228,12 @@ export class IuiCanvasSurface implements IuiSurface {
     return gradient;
   }
 
-  #borrow(): IuiContext2D | null {
-    const { width, height } = this.#ctx.canvas;
-    const ctx = this.#spare.pop() ?? this.#factory(width, height);
+  /** Empty canvas of the present size, with `room` added on every side. */
+  #borrow(room = 0): IuiContext2D | null {
+    const width = this.#ctx.canvas.width + 2 * room;
+    const height = this.#ctx.canvas.height + 2 * room;
+    const known = this.#spare.findIndex(({ canvas }) => canvas.width === width && canvas.height === height);
+    const ctx = known >= 0 ? this.#spare.splice(known, 1)[0]! : this.#factory(width, height);
     if (!ctx) return null;
     ctx.resetTransform();
     ctx.globalAlpha = 1;
@@ -188,6 +241,39 @@ export class IuiCanvasSurface implements IuiSurface {
     ctx.clearRect(0, 0, width, height);
     return ctx;
   }
+}
+
+function cutTo(ctx: IuiContext2D, clip: NonNullable<IuiGroupState["clip"]>): void {
+  ctx.beginPath();
+  clip.path.trace(ctx);
+  ctx.clip(clip.rule ?? "nonzero");
+}
+
+/** Not every browser has filters on a canvas. */
+function filterByHand(from: IuiContext2D, to: IuiContext2D, filter: IuiPixelFilter): void {
+  const { width, height } = from.canvas;
+  let image: ImageData;
+  try {
+    image = from.getImageData(0, 0, width, height);
+  } catch {
+    // Pictures from other sites cannot be read, so they are shown as they are.
+    to.drawImage(from.canvas, 0, 0);
+    return;
+  }
+  const { data } = image;
+  const pixels = new Float32Array(data.length);
+  for (let i = 0; i < data.length; i += 4) {
+    const alpha = data[i + 3]! / 255;
+    for (let k = 0; k < 3; k++) pixels[i + k] = (data[i + k]! / 255) * alpha;
+    pixels[i + 3] = alpha;
+  }
+  const done = iuiFilterPixels(pixels, width, height, [filter]);
+  for (let i = 0; i < data.length; i += 4) {
+    const alpha = done[i + 3]!;
+    for (let k = 0; k < 3; k++) data[i + k] = alpha > 0 ? (done[i + k]! / alpha) * 255 : 0;
+    data[i + 3] = alpha * 255;
+  }
+  to.putImageData(image, 0, 0);
 }
 
 function lumaToAlpha(ctx: IuiContext2D): void {

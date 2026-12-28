@@ -1,5 +1,6 @@
 import type { IuiBox, IuiMatrix, IuiPoint } from "../core/matrix.ts";
 import type { IuiPath } from "../vector/path.ts";
+import { type IuiFilter, iuiActiveFilters } from "./filter.ts";
 
 export interface IuiGradientStop {
   /** Position from 0 to 1. */
@@ -92,6 +93,8 @@ export interface IuiGroupState {
   blend?: IuiBlend;
   clip?: { path: IuiPath; rule?: IuiFillRule } | null;
   mask?: IuiMask | null;
+  /** Effects on the finished picture of the group. Clip, mask and opacity follow after them. */
+  filters?: readonly IuiFilter[];
   /** The group holds overlapping parts, so it must fade as one picture instead of part by part. */
   isolate?: boolean;
   /** Something inside is blended. A group that fades, clips or blends then keeps that blending to itself. */
@@ -131,9 +134,9 @@ export function iuiIsBlank(source: IuiImageSource): boolean {
 }
 
 /** Whether a group needs a picture of its own before it is laid over the rest. */
-export function iuiNeedsLayer({ opacity = 1, blend = "normal", clip, mask, isolate, blends }: IuiGroupState): boolean {
+export function iuiNeedsLayer({ opacity = 1, blend = "normal", clip, mask, isolate, blends, filters }: IuiGroupState): boolean {
   const changes = opacity < 1 || blend !== "normal";
-  return mask != null || (isolate === true && changes) || (blends === true && (changes || clip != null));
+  return mask != null || iuiActiveFilters(filters).length > 0 || (isolate === true && changes) || (blends === true && (changes || clip != null));
 }
 
 /**

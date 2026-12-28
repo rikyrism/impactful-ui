@@ -13,6 +13,7 @@ import {
 } from "../core/matrix.ts";
 import { type IuiImpact, IUI_VALUES, iuiAssignProps, iuiDefineProps } from "../core/props.ts";
 import type { IuiPath } from "../vector/path.ts";
+import { type IuiFilter, type IuiShadow, iuiParseFilter, iuiReadShadow } from "./filter.ts";
 import type { IuiPointerEvents } from "./pointer.ts";
 import { type IuiBlend, type IuiSurface, iuiWithGroup } from "./surface.ts";
 
@@ -32,9 +33,14 @@ export interface IuiNodeOptions {
   visible?: boolean;
   blend?: IuiBlend;
   clip?: IuiPath | null;
+  blur?: number;
+  shadow?: IuiShadow | string | null;
+  filter?: string;
   interactive?: boolean;
   cursor?: string;
 }
+
+const NO_FILTERS: readonly IuiFilter[] = Object.freeze([]);
 
 /**
  * Base of everything that can stand in a scene. Concrete classes call `assign` in their
@@ -56,6 +62,12 @@ export abstract class IuiNode {
   declare blend: IuiBlend;
   /** Cuts the content to an outline in local coordinates. */
   declare clip: IuiPath | null;
+  /** Softness in local units. */
+  declare blur: number;
+  /** Shadow of everything that is painted, as in CSS: `"0 4px 12px #0004"`. Boxes and hits leave it out. */
+  declare shadow: IuiShadow | string | null;
+  /** Colour changes and more in CSS notation: `"saturate(0.4) brightness(1.1)"`. Runs before blur and shadow. */
+  declare filter: string;
   /** Whether pointers can hit this node and its children. */
   declare interactive: boolean;
   declare cursor: string;
@@ -65,6 +77,7 @@ export abstract class IuiNode {
   #parent: IuiGroup | null = null;
   #matrix: IuiMatrix | null = null;
   #events: IuiEmitter<IuiPointerEvents> | null = null;
+  #filters: { filter: string; blur: number; shadow: unknown; list: IuiFilter[] } | null = null;
 
   /** Sets several properties at once. */
   assign(options: Record<string, unknown> | IuiNodeOptions): this {
@@ -144,10 +157,22 @@ export abstract class IuiNode {
     return false;
   }
 
+  /** Everything that `filter`, `blur` and `shadow` ask for, in the order in which it is applied. */
+  get filters(): readonly IuiFilter[] {
+    const { filter, blur, shadow } = this;
+    if (filter === "" && blur === 0 && shadow === null) return NO_FILTERS;
+    const known = this.#filters;
+    // A shadow given as an object may have been changed in place.
+    if (known && known.filter === filter && known.blur === blur && known.shadow === shadow && typeof shadow !== "object") return known.list;
+    const list = [...iuiParseFilter(filter), ...(blur > 0 ? [{ type: "blur", radius: blur } as const] : []), ...(shadow === null ? [] : [iuiReadShadow(shadow)])];
+    this.#filters = { filter, blur, shadow, list };
+    return list;
+  }
+
   draw(surface: IuiSurface): void {
     const { opacity, blend, clip } = this;
     if (!this.visible || opacity <= 0) return;
-    const state = { matrix: this.matrix, opacity, blend, clip: clip && { path: clip }, isolate: this.layers > 1, blends: this.blends };
+    const state = { matrix: this.matrix, opacity, blend, clip: clip && { path: clip }, isolate: this.layers > 1, blends: this.blends, filters: this.filters };
     iuiWithGroup(surface, state, () => this.paint(surface));
   }
 
@@ -203,6 +228,9 @@ iuiDefineProps(IuiNode, "paint", {
   visible: true,
   blend: "normal",
   clip: null,
+  blur: 0,
+  shadow: null,
+  filter: "",
   interactive: true,
   cursor: "",
 });
