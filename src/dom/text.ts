@@ -1,6 +1,6 @@
 import { IuiError } from "../core/errors.ts";
 import { iuiOwned } from "../core/scope.ts";
-import { iuiGraphemes } from "../scene2d/text.ts";
+import { IUI_JOINED_LETTERS, iuiGraphemes } from "../scene2d/text.ts";
 
 export interface IuiSplitText {
   /** One element per word or letter, in reading order. */
@@ -10,9 +10,6 @@ export interface IuiSplitText {
   /** Puts the original content back. */
   revert(): void;
 }
-
-/** Letters of these scripts join or stack, so cutting between them would break the words. */
-const JOINED = /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Mongolian}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Thai}\p{Script=Lao}\p{Script=Javanese}\p{Script=Balinese}]/u;
 
 /** Cuts text into words with their spaces kept apart. */
 export function iuiWordsOf(text: string): string[] {
@@ -48,7 +45,7 @@ export function iuiSplitText(element: HTMLElement, by: "word" | "letter" = "word
   const cut = (text: Text) => {
     const pieces = iuiWordsOf(text.data).map((word): Node => {
       if (/^\s/.test(word)) return page.createTextNode(word);
-      if (by === "word" || JOINED.test(word)) {
+      if (by === "word" || IUI_JOINED_LETTERS.test(word)) {
         const part = piece(word, "word");
         parts.push(part);
         return part;

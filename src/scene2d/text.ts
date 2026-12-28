@@ -6,6 +6,9 @@ import { type IuiFont, type IuiPaint, type IuiSurface, iuiCssFont } from "./surf
 
 export type IuiTextMeasure = (text: string, font: IuiFont) => number;
 
+/** Letters of these scripts join or stack, so cutting between them would break the words. */
+export const IUI_JOINED_LETTERS = /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Mongolian}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Thai}\p{Script=Lao}\p{Script=Javanese}\p{Script=Balinese}]/u;
+
 /** Splits text into what a reader sees as single characters. */
 export function iuiGraphemes(text: string): string[] {
   if (typeof Intl === "object" && "Segmenter" in Intl) {
@@ -34,12 +37,18 @@ export const iuiMeasureText: IuiTextMeasure = (text, font) => {
 export interface IuiTextLine {
   text: string;
   width: number;
+  /** Whether a paragraph ends here, so the line is not stretched when text is justified. */
+  ends: boolean;
 }
 
 export interface IuiTextLayoutOptions {
   /** Width at which lines break. Left out, only line feeds break. */
   maxWidth?: number;
   letterSpacing?: number;
+  /** Most lines to show. What is left over is cut off. */
+  maxLines?: number;
+  /** Sign for text that was cut off. */
+  ellipsis?: string;
   measure?: IuiTextMeasure;
 }
 
@@ -60,23 +69,26 @@ function dropStart(line: string): string {
 
 /** Breaks text into lines. Words longer than a line are split between characters. */
 export function iuiLayoutText(text: string, font: IuiFont, options: IuiTextLayoutOptions = {}): IuiTextLine[] {
-  const { maxWidth = Infinity, letterSpacing = 0, measure = iuiMeasureText } = options;
+  const { maxWidth = Infinity, letterSpacing = 0, measure = iuiMeasureText, maxLines = Infinity, ellipsis = "…" } = options;
   const size = (part: string) => {
     const bare = measure(part, font);
     return letterSpacing === 0 ? bare : bare + letterSpacing * Math.max(0, iuiGraphemes(part).length - 1);
   };
   const lines: IuiTextLine[] = [];
-  const push = (line: string) => {
+  const push = (line: string, ends = false) => {
     const trimmed = Number.isFinite(maxWidth) ? dropEnd(line) : line;
-    lines.push({ text: trimmed, width: size(trimmed) });
+    lines.push({ text: trimmed, width: size(trimmed), ends });
   };
   for (const paragraph of text.split(/\r\n|\r|\n/)) {
+    // One line too many is enough to know that something is cut off.
+    if (lines.length > maxLines) break;
     if (!Number.isFinite(maxWidth)) {
-      push(paragraph);
+      push(paragraph, true);
       continue;
     }
     let line = "";
     for (const word of paragraph.match(/[^\S\u00a0\u2007\u202f\ufeff]*[\S\u00a0\u2007\u202f\ufeff]+|[^\S\u00a0\u2007\u202f\ufeff]+$/g) ?? []) {
+      if (lines.length > maxLines) break;
       if (size(dropEnd(line + word)) <= maxWidth) {
         line += word;
         continue;
@@ -103,9 +115,21 @@ export function iuiLayoutText(text: string, font: IuiFont, options: IuiTextLayou
       }
       line = letters.slice(from).join("");
     }
-    push(line);
+    push(line, true);
   }
-  return lines;
+  const limit = Math.max(1, Math.floor(maxLines));
+  if (lines.length <= limit) return lines;
+  const [last, next] = [lines[limit - 1]!, lines[limit]!];
+  // As much of the following word as fits is shown as well.
+  const letters = iuiGraphemes(last.ends ? last.text : `${last.text} ${next.text}`);
+  const cut = (count: number) => dropEnd(letters.slice(0, count).join("")) + ellipsis;
+  let [low, high] = [0, letters.length + 1];
+  while (high - low > 1) {
+    const middle = (low + high) >> 1;
+    if (size(cut(middle)) <= maxWidth) low = middle;
+    else high = middle;
+  }
+  return [...lines.slice(0, limit - 1), { text: cut(low), width: size(cut(low)), ends: true }];
 }
 
 export interface IuiTextOptions extends IuiNodeOptions {
@@ -115,12 +139,16 @@ export interface IuiTextOptions extends IuiNodeOptions {
   weight?: number;
   italic?: boolean;
   fill?: IuiPaint;
-  align?: "left" | "center" | "right";
+  /** `justify` stretches every line but the last of a paragraph to `maxWidth`. */
+  align?: "left" | "center" | "right" | "justify";
   /** Which part of the block sits on the node's position. */
   baseline?: "top" | "middle" | "alphabetic" | "bottom";
   lineHeight?: number;
   letterSpacing?: number;
   maxWidth?: number | null;
+  /** Most lines to show. What does not fit ends in `ellipsis`. */
+  maxLines?: number | null;
+  ellipsis?: string;
   measure?: IuiTextMeasure;
 }
 
@@ -141,6 +169,8 @@ export class IuiText extends IuiNode {
   declare lineHeight: number;
   declare letterSpacing: number;
   declare maxWidth: number | null;
+  declare maxLines: number | null;
+  declare ellipsis: string;
   declare measure: IuiTextMeasure;
   #lines: IuiTextLine[] | null = null;
 
@@ -150,11 +180,13 @@ export class IuiText extends IuiNode {
   }
 
   get lines(): readonly IuiTextLine[] {
-    const { maxWidth, letterSpacing, measure } = this;
-    return (this.#lines ??= iuiLayoutText(String(this.text), this.#font, {
+    const { maxWidth, maxLines, ellipsis, letterSpacing, measure } = this;
+    return (this.#lines ??= iuiLayoutText(String(this.text), this.textFont, {
       letterSpacing,
       measure,
+      ellipsis,
       ...(maxWidth === null ? {} : { maxWidth }),
+      ...(maxLines === null ? {} : { maxLines }),
     }));
   }
 
@@ -170,8 +202,8 @@ export class IuiText extends IuiNode {
 
   localBounds(): IuiBox | null {
     if (String(this.text) === "") return null;
-    const width = this.lines.reduce((widest, line) => Math.max(widest, line.width), 0);
-    const x = this.align === "left" ? 0 : this.align === "center" ? -width / 2 : -width;
+    const width = this.lines.reduce((widest, line) => Math.max(widest, this.#stretches(line) ? this.maxWidth! : line.width), 0);
+    const x = this.#startOf(width);
     const height = (this.lines.length - 1) * this.size * this.lineHeight + this.size;
     return { x, y: this.#firstBaseline - ASCENT * this.size, width, height };
   }
@@ -183,14 +215,34 @@ export class IuiText extends IuiNode {
 
   protected paint(surface: IuiSurface): void {
     const step = this.size * this.lineHeight;
-    this.lines.forEach(({ text, width }, i) => {
-      const x = this.align === "left" ? 0 : this.align === "center" ? -width / 2 : -width;
-      const run = { text, x, y: this.#firstBaseline + i * step, width, font: this.#font, paint: this.fill };
-      surface.text(this.letterSpacing === 0 ? run : { ...run, letterSpacing: this.letterSpacing });
+    const { letterSpacing } = this;
+    this.lines.forEach((line, i) => {
+      const put = (text: string, x: number, width: number) => {
+        const run = { text, x, y: this.#firstBaseline + i * step, width, font: this.textFont, paint: this.fill };
+        surface.text(letterSpacing === 0 ? run : { ...run, letterSpacing });
+      };
+      if (!this.#stretches(line)) return put(line.text, this.#startOf(line.width), line.width);
+      const words = line.text.split(BREAKS).filter((word) => word !== "");
+      const widths = words.map((word) => this.measure(word, this.textFont) + letterSpacing * Math.max(0, iuiGraphemes(word).length - 1));
+      const gap = (this.maxWidth! - widths.reduce((sum, width) => sum + width, 0)) / (words.length - 1);
+      let x = 0;
+      words.forEach((word, k) => {
+        put(word, x, widths[k]!);
+        x += widths[k]! + gap;
+      });
     });
   }
 
-  get #font(): IuiFont {
+  #startOf(width: number): number {
+    return this.align === "center" ? -width / 2 : this.align === "right" ? -width : 0;
+  }
+
+  #stretches({ text, ends }: IuiTextLine): boolean {
+    return this.align === "justify" && !ends && this.maxWidth !== null && BREAKS.test(text);
+  }
+
+  /** Font in the form that surfaces take. */
+  get textFont(): IuiFont {
     return { family: this.font, size: this.size, weight: this.weight, italic: this.italic };
   }
 
@@ -220,6 +272,8 @@ iuiDefineProps(IuiText, "shape", {
   lineHeight: 1.3,
   letterSpacing: 0,
   maxWidth: null,
+  maxLines: null,
+  ellipsis: "…",
   measure: iuiMeasureText,
 });
 iuiDefineProps(IuiText, "paint", { fill: "#000" });
