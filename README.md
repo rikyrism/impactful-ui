@@ -5,52 +5,148 @@
   </picture>
 </p>
 
-<p align="center">Motion, graphics and interface quality for the web, in one TypeScript library that is also a skill for coding agents.</p>
+<h3 align="center">Motion, graphics and interface quality for the web.</h3>
+<p align="center">One TypeScript library that is also a skill for your coding agent.</p>
 
 <p align="center">
   <a href="https://github.com/rikyrism/impactful-ui/actions/workflows/ci.yml"><img src="https://github.com/rikyrism/impactful-ui/actions/workflows/ci.yml/badge.svg" alt="Checks"></a>
+  <img src="https://img.shields.io/badge/dependencies-0-f04e23" alt="No runtime dependencies">
+  <img src="https://img.shields.io/badge/node-22%2B-3c873a" alt="Node 22 or newer">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0f766e" alt="License: MIT"></a>
 </p>
 
-## What is inside
+<p align="center">
+  <a href="#install"><b>Install</b></a> ·
+  <a href="#commands"><b>Commands</b></a> ·
+  <a href="#use-it-in-code"><b>Code</b></a> ·
+  <a href="#command-line"><b>Command line</b></a> ·
+  <a href="#documents"><b>Documents</b></a>
+</p>
 
-- **Springs and timelines** that can be interrupted, reversed, scrubbed and tied to scrolling
-- **2D scenes** that look the same on canvas, in SVG and as plain pixels
-- **3D** with CSS, WebGL or inside a 2D scene, from the same nodes
-- **Vector work**: path measuring, trimming, morphing, and a player for JSON clips
-- **Math**: plots, graphs and formulas that change step by step
-- **Export** to GIF, PNG frames and sprite sheets, byte for byte the same on every run
-- **Craft tools**: readable themes from one colour, and an audit with 36 rules for CSS, HTML and components
-- **Page helpers**: layout moves, split text, dragging, visibility
-- **React** hooks and components, optional
+<br>
 
-No runtime dependencies. Works on servers. Uses only what you import: a spring adds about 1 kB, a timeline about 14 kB, a scene about 24 kB, all compressed.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/showcase-dark.svg">
+  <img src="assets/showcase-light.svg" alt="Six drawings: spring curves, staggered bars, a ring in 3D, a shape turning into a star, a plotted function with its area, and colour themes" width="100%">
+</picture>
 
-## Install in a coding agent
+<p align="center"><sub>Drawn by the library itself, in <a href="examples/showcase.mjs">one small file</a>.</sub></p>
 
-This adds the skill: your agent learns when to use which part, and can run the tools and the audit. It needs Node 22.18 or newer, and no build.
+## What you get
 
-**Any agent.** Asks where to install. Works for Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Windsurf, Cline and many more:
+| | |
+| --- | --- |
+| **Springs and timelines** | Movement that can be interrupted, reversed, scrubbed and tied to scrolling |
+| **2D scenes** | The same picture on canvas, in SVG and as plain pixels |
+| **3D** | With CSS, WebGL or inside a 2D scene, from the same nodes |
+| **Vector work** | Measuring, trimming and morphing paths, and a player for JSON clips |
+| **Math** | Plots, graphs and formulas that change step by step |
+| **Export** | GIF, PNG frames and sprite sheets, byte for byte the same on every run |
+| **Themes** | Readable light and dark colours from one brand colour |
+| **Audit** | 36 rules that find problems in CSS, HTML and components |
+| **Page helpers and React** | Layout moves, split text, dragging, visibility, hooks |
+
+Works on servers. You only ship what you import: a spring adds about 1 kB, a timeline about 14 kB, a scene about 24 kB, all compressed.
+
+## Install
+
+One line for any agent. It asks where to install:
 
 ```sh
 npx skills add rikyrism/impactful-ui -g
 ```
 
-Leave out `-g` to add it to the current project only. To skip the questions, name the agent, as in `-a codex -y`.
+Or follow the steps for yours. Choose one way per agent, or the skill shows up twice.
 
-**Or with what your agent brings along.** Codex has no row, because its plugins do not load a skill from the root of a repository. Use the line above there.
+### Claude Code
 
-| Agent | Install |
-| --- | --- |
-| Claude Code | `/plugin marketplace add rikyrism/impactful-ui`<br>`/plugin install impactful-ui@impactful-ui` |
-| GitHub Copilot CLI | `copilot plugin marketplace add rikyrism/impactful-ui`<br>`copilot plugin install impactful-ui@impactful-ui` |
-| Gemini CLI | `gemini skills install https://github.com/rikyrism/impactful-ui.git` |
+Type these inside Claude Code, one after the other:
 
-Choose one way per agent, or the skill shows up twice. Then start a new session and ask for what you need:
+```
+/plugin marketplace add rikyrism/impactful-ui
+```
+
+```
+/plugin install impactful-ui@impactful-ui
+```
+
+The VS Code extension and local sessions in the **Code** tab of Claude Desktop use the same plugins, so there is nothing more to do for them.
+
+### Claude Desktop and claude.ai
+
+For **Chat** and **Cowork**:
+
+1. Open **Customize**, then **Plugins**.
+2. Choose **Add**, then **Add marketplace**, and enter `rikyrism/impactful-ui`.
+3. Install **impactful-ui** from the list.
+
+Skills need code execution, which is turned on under **Settings**, then **Capabilities**.
+
+### Codex
+
+```sh
+npx skills add rikyrism/impactful-ui -g -a codex
+```
+
+### Gemini CLI
+
+```sh
+gemini skills install https://github.com/rikyrism/impactful-ui.git
+```
+
+### GitHub Copilot CLI
+
+```sh
+copilot plugin marketplace add rikyrism/impactful-ui
+copilot plugin install impactful-ui@impactful-ui
+```
+
+### Cursor, Windsurf and others
+
+Add the name of your agent to the line, as in `npx skills add rikyrism/impactful-ui -g -a cursor`:
+
+<details>
+<summary><b>Names of 18 more agents</b></summary>
+<br>
+
+| Agent | | Agent | |
+| --- | --- | --- | --- |
+| Cursor | `-a cursor` | Windsurf | `-a windsurf` |
+| Cline | `-a cline` | OpenCode | `-a opencode` |
+| Antigravity | `-a antigravity` | Kiro | `-a kiro-cli` |
+| Zed | `-a zed` | Warp | `-a warp` |
+| Junie | `-a junie` | Goose | `-a goose` |
+| Amp | `-a amp` | Roo Code | `-a roo` |
+| Kilo Code | `-a kilo` | Qwen Code | `-a qwen-code` |
+| Trae | `-a trae` | Continue | `-a continue` |
+| Droid | `-a droid` | Augment | `-a augment` |
+
+</details>
+
+Leave out `-g` to install for the current project only. Then start a new session.
+
+<details>
+<summary><b>Update or remove</b></summary>
+<br>
+
+| Installed with | Update | Remove |
+| --- | --- | --- |
+| `npx skills` | `npx skills update impactful-ui -g` | `npx skills remove impactful-ui -g` |
+| Claude Code | `claude plugin marketplace update impactful-ui`<br>`claude plugin update impactful-ui@impactful-ui` | `claude plugin uninstall impactful-ui@impactful-ui` |
+| Gemini CLI | install again | `gemini skills uninstall impactful-ui` |
+| Copilot CLI | `copilot plugin update impactful-ui@impactful-ui` | `copilot plugin uninstall impactful-ui@impactful-ui` |
+
+</details>
+
+The tools inside the skill need Node 22.18 or newer. There is nothing to build.
+
+## Commands
+
+Ask in your own words, and the agent picks the right part:
 
 > Use impactful-ui to audit this page and fix what it finds.
 
-As a plugin in Claude Code, each part also has a command of its own. Type `/impactful-ui` to see them, and add what it is about, as in `/impactful-ui:audit src/pages`:
+As a plugin in Claude Code, every part also has its own command. Type `/impactful-ui` to see them all, and add what it is about, as in `/impactful-ui:audit src/pages`.
 
 | Command | |
 | --- | --- |
@@ -64,11 +160,9 @@ As a plugin in Claude Code, each part also has a command of its own. Type `/impa
 | `/impactful-ui:timeline` | Put motion in order with sequences, stagger, scroll and layout moves |
 | `/impactful-ui:vector` | Measure, trim and morph SVG paths, or play JSON clips |
 
-Added with `npx skills`, it is one command: `/impactful-ui` in Claude Code, `$impactful-ui` in Codex.
+Added with `npx skills`, it is a single command: `/impactful-ui` in Claude Code, `$impactful-ui` in Codex.
 
-To update, run `npx skills update -g`, or the update command of your agent's plugins.
-
-## Install as a library
+## Use it in code
 
 The package is not on the npm registry yet. Install it from this repository:
 
@@ -76,7 +170,7 @@ The package is not on the npm registry yet. Install it from this repository:
 npm install github:rikyrism/impactful-ui
 ```
 
-## Start
+Bring a page in, one part after the other:
 
 ```ts
 import { IuiTimeline, iuiStagger } from "impactful-ui";
@@ -87,7 +181,9 @@ new IuiTimeline({ defaults: { duration: 300, ease: "cubic-out" } })
   .play();
 ```
 
-A value that can change its mind:
+<details>
+<summary><b>A value that can change its mind</b></summary>
+<br>
 
 ```ts
 import { IuiMover } from "impactful-ui";
@@ -97,7 +193,11 @@ x.onChange((value) => (document.querySelector<HTMLElement>(".card")!.style.trans
 x.to(200);
 ```
 
-A scene:
+</details>
+
+<details>
+<summary><b>A scene on canvas</b></summary>
+<br>
 
 ```ts
 import { IuiEllipse, IuiStage, IuiTimeline } from "impactful-ui";
@@ -109,7 +209,11 @@ stage.mount(document.querySelector<HTMLElement>("#scene")!);
 new IuiTimeline({ repeat: Infinity, alternate: true }).to(dot, { x: 290 }, { duration: 900, ease: "cubic-in-out" }).play();
 ```
 
-React:
+</details>
+
+<details>
+<summary><b>React</b></summary>
+<br>
 
 ```tsx
 import { useIuiSpring, useIuiStyle } from "impactful-ui/react";
@@ -119,6 +223,8 @@ export function Panel({ open }: { open: boolean }) {
   return <aside {...useIuiStyle<HTMLElement>(x, (value) => ({ translate: `${value}px` }))}>Menu</aside>;
 }
 ```
+
+</details>
 
 ## Command line
 
