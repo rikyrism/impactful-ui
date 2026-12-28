@@ -50,6 +50,22 @@ Choose one way per agent, or the skill shows up twice. Then start a new session 
 
 > Use impactful-ui to audit this page and fix what it finds.
 
+As a plugin in Claude Code, each part also has a command of its own. Type `/impactful-ui` to see them, and add what it is about, as in `/impactful-ui:audit src/pages`:
+
+| Command | |
+| --- | --- |
+| `/impactful-ui:audit` | Check CSS, HTML and components for accessibility, motion and generic looks |
+| `/impactful-ui:craft` | Make a readable theme, and check type, spacing, states and copy |
+| `/impactful-ui:export` | Turn a scene into a GIF, PNG frames or a sprite sheet |
+| `/impactful-ui:math-anim` | Plot functions and animate graphs, formulas and algebra |
+| `/impactful-ui:physics` | Tune springs, throws and dragging, or get a CSS easing |
+| `/impactful-ui:scene2d` | Draw and animate a scene on canvas or as SVG |
+| `/impactful-ui:spatial3d` | Place things in 3D space with cameras, solids and layouts |
+| `/impactful-ui:timeline` | Put motion in order: sequences, stagger, scroll and layout moves |
+| `/impactful-ui:vector` | Measure, trim and morph SVG paths, or play JSON clips |
+
+Added with `npx skills`, it is one command: `/impactful-ui` in Claude Code, `$impactful-ui` in Codex.
+
 To update, run `npx skills update -g`, or the update command of your agent's plugins.
 
 ## Install as a library
