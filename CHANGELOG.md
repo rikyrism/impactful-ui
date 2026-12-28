@@ -2,6 +2,57 @@
 
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a new minor version may change names.
 
-## 0.1.0, not released yet
+## 0.2.0, 2026-12-28
 
-First version: core, physics, timelines, 2D and 3D scenes, vector paths and clips, math animation, export to GIF, PNG and sprites, themes, the audit, page helpers, React hooks, the command line tool and the agent skill.
+### Added
+
+**Pages**
+
+- Scrambled and typed text with `iuiPlayText`, `iuiScramble` and `iuiTyping`
+- `iuiMarquee`, an endless band that the browser moves by itself
+- `iuiAccent` with seven short accents: pulse, pop, wiggle, shake, bounce, flash and highlight
+- `iuiAlong` moves elements and nodes along a line
+- `iuiSortable` for lists, rows and grids, by mouse, finger and keyboard
+- `iuiOnPinch` and `iuiPinchZoom`
+- `iuiAnimateNative` hands an animation to the browser
+
+**2D scenes**
+
+- Shadows, blurs, colour filters, blend modes and masks, the same on canvas, in SVG and as pixels
+- `IuiPathText`, cut off text and justified lines
+- Nodes with a `label` can be reached by keyboard and are read aloud
+- `iuiPanZoom`, `IuiTransformFrame` and `iuiChangeScene`
+- `IuiCombinedShape`, `iuiCombinePaths` and `iuiOffsetPath` join, cut and grow shapes
+- `iuiReadSvg` turns SVG files into nodes
+
+**3D**
+
+- Textures, `IuiSwarm` for thousands of copies, and `IuiParticles`
+- Pointer events on solids, and `iuiPickSpace`
+
+**Clips**
+
+- Tint, fill, shadow and blur effects, letter by letter animation, text on a line, growing masks, merged and offset shapes
+
+**Export**
+
+- Motion blur with `shutter`, also as `--shutter` on the command line
+- `iuiServeExports` and `iuiAskExport` render in a worker
+
+**React**
+
+- `IuiMotion` with named states that everything inside follows in order
+- `useIuiSortable`
+
+**Command line**
+
+- `vector combine` and `vector offset`
+
+### Changed
+
+- `iuiTriangles` returns eight numbers per corner, because places on a texture were added
+- Errors can have the code `failed`
+
+## 0.1.0
+
+First version, never published to a registry: core, physics, timelines, 2D and 3D scenes, vector paths and clips, math animation, export to GIF, PNG and sprites, themes, the audit, page helpers, React hooks, the command line tool and the agent skill.
