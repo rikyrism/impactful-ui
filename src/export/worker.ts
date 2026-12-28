@@ -40,6 +40,8 @@ export interface IuiExportRequest<F extends "gif" | "png" | "pixels" = "gif" | "
   options?: IuiExportOptions;
   signal?: AbortSignal;
   onProgress?: (done: number, total: number) => void;
+  /** Told what the built-in renderer could not draw, such as `text`. Choose the `canvas` renderer for it. */
+  onSkipped?: (kinds: string[]) => void;
 }
 
 export interface IuiExportResults {
@@ -54,7 +56,7 @@ type Message =
   | Ask
   | { iui: "abort"; id: number }
   | { iui: "progress"; id: number; done: number; total: number }
-  | { iui: "done"; id: number; result: unknown }
+  | { iui: "done"; id: number; result: unknown; skipped: string[] }
   | { iui: "failed"; id: number; code: string; message: string };
 
 function hear(port: IuiMessagePort, run: (message: Message) => void): () => void {
@@ -93,6 +95,8 @@ export function iuiServeExports(
       scene = await build(ask.input as never);
       const { stage, timeline } = scene;
       const { renderer = "software", ...rest } = options;
+      const skipped = new Set<string>();
+      const look = { scale: rest.scale ?? 1, ...(rest.background === undefined ? {} : { background: rest.background }) };
       let told = 0;
       const settings: IuiGifExportOptions = {
         ...rest,
@@ -103,7 +107,14 @@ export function iuiServeExports(
           told = Date.now();
           send(port, { iui: "progress", id, done, total });
         },
-        ...(renderer === "canvas" ? { capture: await canvasCapture(stage, rest) } : {}),
+        capture:
+          renderer === "canvas"
+            ? await canvasCapture(stage, rest)
+            : () => {
+                const pixels = stage.toPixels(look);
+                for (const kind of pixels.skipped) skipped.add(kind);
+                return pixels;
+              },
       };
       let result: Uint8Array | Uint8Array[] | IuiPixels[];
       if (format === "gif") result = await iuiExportGif(stage, timeline, settings);
@@ -117,7 +128,7 @@ export function iuiServeExports(
         result = format === "png" ? files : pictures;
       }
       const buffers = (Array.isArray(result) ? result : [result]).map((item) => ("data" in item ? item.data.buffer : item.buffer));
-      send(port, { iui: "done", id, result }, [...new Set(buffers)]);
+      send(port, { iui: "done", id, result, skipped: [...skipped] }, [...new Set(buffers)]);
     } catch (error) {
       const { code = "failed", message = String(error) } = error as Partial<IuiError>;
       send(port, { iui: "failed", id, code: String(code), message: message.replace(/^\[impactful-ui\] /, "") });
@@ -160,7 +171,7 @@ let count = 0;
  * requests. The page stays smooth meanwhile, and `signal` stops the work.
  */
 export function iuiAskExport<F extends "gif" | "png" | "pixels">(worker: IuiMessagePort, request: IuiExportRequest<F>): Promise<IuiExportResults[F]> {
-  const { scene, format, input, options = {}, signal, onProgress } = request;
+  const { scene, format, input, options = {}, signal, onProgress, onSkipped } = request;
   const id = ++count;
   return new Promise((resolve, reject) => {
     const aborted = () => new IuiError("aborted", "rendering was aborted", { cause: signal?.reason });
@@ -186,6 +197,7 @@ export function iuiAskExport<F extends "gif" | "png" | "pixels">(worker: IuiMess
       if (message.iui === "progress") return onProgress?.(message.done, message.total);
       if (message.iui !== "done" && message.iui !== "failed") return;
       finish();
+      if (message.iui === "done" && message.skipped.length > 0) onSkipped?.(message.skipped);
       if (message.iui === "done") resolve(message.result as IuiExportResults[F]);
       else reject(new IuiError(message.code as IuiError["code"], message.message));
     });

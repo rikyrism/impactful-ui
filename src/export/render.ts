@@ -103,6 +103,8 @@ export async function* iuiRenderFrames(
   if (!(shutter >= 0 && shutter <= 1)) throw new IuiError("invalid-argument", "the shutter must be between 0 and 1");
   if (!(Number.isInteger(samples) && samples >= 1 && samples <= 256)) throw new IuiError("invalid-argument", "samples must be a whole number between 1 and 256");
   const count = shutter > 0 ? samples : 1;
+  // An endless timeline goes on after its first pass.
+  const last = Math.max(0, timeline.totalDuration - start);
   const shoot = (frame: IuiFrameTime) => {
     timeline.seek(start + frame.time, { silent: true });
     return options.capture ? options.capture(stage, frame) : stage.toPixels(raster);
@@ -119,7 +121,7 @@ export async function* iuiRenderFrames(
         const mix = new FrameMixer();
         for (let i = 0; i < count; i++) {
           // Spread evenly around the moment itself, so that nothing seems to run early or late.
-          const time = iuiClamp(frame.time + ((i + 0.5) / count - 0.5) * shutter * frame.duration, -start, Math.max(0, whole - start));
+          const time = iuiClamp(frame.time + ((i + 0.5) / count - 0.5) * shutter * frame.duration, -start, last);
           mix.add(await shoot({ ...frame, time }));
         }
         pixels = mix.finish();

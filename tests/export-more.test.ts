@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MessageChannel, Worker } from "node:worker_threads";
 import { type IuiRenderOptions, iuiAskExport, iuiExportGif, iuiRenderFrames, iuiServeExports } from "../src/export/index.ts";
+import { IuiText } from "../src/scene2d/index.ts";
+import { IuiTimeline } from "../src/timeline/index.ts";
 import { exportScenes } from "./fixtures/export-scenes.ts";
 
 const near = (actual: number, expected: number, tolerance: number) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} is not ${expected}`);
@@ -33,6 +35,15 @@ test("a shutter smears what moves and nothing else", async () => {
   const { stage, timeline } = exportScenes.square({ color: "#000" });
   await assert.rejects(iuiRenderFrames(stage, timeline, { shutter: 2 }).next(), /shutter/);
   await assert.rejects(iuiRenderFrames(stage, timeline, { shutter: 1, samples: 0 }).next(), /samples/);
+});
+
+test("a shutter works beyond the first pass of an endless timeline", async () => {
+  const { stage } = exportScenes.square({ color: "#000" });
+  const timeline = new IuiTimeline({ repeat: Infinity }).to(stage.children[0]!, { x: [0, 30] }, { duration: 1000, ease: "linear" });
+  const middles: number[] = [];
+  for await (const { pixels } of iuiRenderFrames(stage, timeline, { fps: 5, duration: 2000, shutter: 0.5 })) middles.push(row(pixels).middle);
+  assert.equal(middles.length, 10);
+  near(middles[7]!, middles[2]!, 0.05);
 });
 
 test("clear parts stay clear when frames are mixed", async () => {
@@ -77,7 +88,12 @@ test("an export can be stopped", async () => {
   await new Promise((done) => setTimeout(done, 100));
   assert.equal(gone, 1);
   await assert.rejects(iuiAskExport(port2, { scene: "long", format: "gif", signal: AbortSignal.abort() }), { code: "aborted" });
+  const texts: string[][] = [];
+  const stopText = iuiServeExports({ text: () => { const made = exportScenes.square({ color: "#000" }); made.stage.add(new IuiText({ text: "Hi" })); return made; } }, port1);
   stop();
+  await iuiAskExport(port2, { scene: "text", format: "gif", options: { fps: 1 }, onSkipped: (kinds) => texts.push(kinds) });
+  assert.deepEqual(texts, [["text"]]);
+  stopText();
   port1.close();
   port2.close();
 });
