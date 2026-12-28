@@ -2,6 +2,18 @@
 
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a new minor version may change names.
 
+## 0.3.0, not released yet
+
+### Added
+
+- The `page` command: a guide for building a web page from the brief to the finished result
+- `page start` on the command line writes a small page with theme, layout and motion
+
+### Fixed
+
+- The audit no longer takes `iui-allow` in code that a page only shows for a real exception
+- The audit passes over tags in plain strings of JavaScript and TypeScript
+
 ## 0.2.0, 2026-12-28
 
 ### Added

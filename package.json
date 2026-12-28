@@ -1,6 +1,6 @@
 {
   "name": "impactful-ui",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Unified motion, graphics and UI craft library that doubles as an agent and CLI skill.",
   "license": "MIT",
   "type": "module",
