@@ -7,6 +7,10 @@ Versions follow [semantic versioning](https://semver.org). Before 1.0, a new min
 ### Added
 
 - The `page` command: a guide for building a web page from the brief to the finished result
+- `/impactful-ui` alone goes the whole way, from a wish to a finished and checked page
+- `page choose` shows three directions as live pages on your computer, and `page answer` hands the choice to the agent
+- The `check` command opens pages in a browser, clicks every button, and finds dead or covered controls, overlapping or cut off text, broken files and links, and empty screens
+- Guides for `init`, `critique` and `polish`
 - `page start` on the command line writes a small page with theme, layout and motion
 
 ### Fixed
