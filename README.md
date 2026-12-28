@@ -12,10 +12,6 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0f766e" alt="License: MIT"></a>
 </p>
 
-![A ball falls onto a line, the line gives way, and the name impactful-ui appears](assets/impact.gif)
-
-The animation above was drawn and exported by the library itself, without a browser: [examples/impact.mjs](examples/impact.mjs).
-
 ## What is inside
 
 - **Springs and timelines** that can be interrupted, reversed, scrubbed and tied to scrolling
