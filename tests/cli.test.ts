@@ -37,6 +37,8 @@ test("commands answer with the same facts as the library", async () => {
   assert.equal((await data("timeline", "ease", "linear")).samples[5], 0.5);
   assert.deepEqual(await data("timeline", "stagger", "--count", "3", "--step", "50", "--from", "last"), [100, 50, 0]);
   assert.equal((await data("vector", "path", "M0 0H10V10H0Z")).length, 40);
+  assert.equal((await data("vector", "path", await data("vector", "combine", "union", "M0 0H10V10H0Z", "M5 0H15V10H5Z"))).area, 150);
+  assert.equal((await data("vector", "path", await data("vector", "offset", "M0 0H10V10H0Z", "--by", "-2"))).area, 36);
   assert.equal((await data("vector", "morph", "M0 0H10", "M0 10H10", "--steps", "3")).length, 3);
   assert.equal((await data("spatial3d", "layout", "ring", "--count", "6")).length, 6);
   assert.ok(Math.abs((await data("math-anim", "integrate", "x^2", "--from", "0", "--to", "3")) - 9) < 1e-6);

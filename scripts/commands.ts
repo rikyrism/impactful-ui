@@ -85,13 +85,14 @@ async function loadScene(path: string): Promise<{ stage: iui.IuiStage; timeline:
   return { stage: stage!, timeline };
 }
 
-const EXPORT_FLAGS = ["out", "fps", "duration", "scale", "background"] as const;
+const EXPORT_FLAGS = ["out", "fps", "duration", "scale", "background", "shutter"] as const;
 /** `skipped` collects what could not be drawn in any of the frames. */
 const renderOptions = (flags: Flags, skipped: Set<string>): iui.IuiRenderOptions & { fps: number } => {
   const look = { scale: positive(flags, "scale", 1), ...(flags.background === undefined ? {} : { background: flags.background }) };
   return {
     fps: number(flags, "fps", 25),
     duration: number(flags, "duration"),
+    shutter: number(flags, "shutter"),
     capture(stage) {
       const pixels = stage.toPixels(look);
       for (const kind of pixels.skipped) skipped.add(kind);
@@ -328,6 +329,27 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
           return { data: paths, text: paths.join("\n") };
         },
       },
+      combine: {
+        usage: 'vector combine <union|subtract|intersect|exclude> "<d>" "<d>"',
+        about: "Join, cut or intersect two shapes",
+        needs: 3,
+        run([kind = "", ...paths]) {
+          if (!["union", "subtract", "intersect", "exclude"].includes(kind)) fail(`"${kind}" is not one of union, subtract, intersect, exclude`);
+          const path = iui.iuiCombinePaths(kind as iui.IuiCombination, paths.map((source) => iui.IuiPath.parse(source))).toString();
+          return { data: path, text: path };
+        },
+      },
+      offset: {
+        usage: 'vector offset "<d>" --by n [--join miter|round|bevel]',
+        about: "Grow a closed shape, or shrink it with a number below zero",
+        needs: 1,
+        flags: ["by", "join"],
+        run([source = ""], flags) {
+          const by = number(flags, "by") ?? fail("--by is missing");
+          const path = iui.iuiOffsetPath(iui.IuiPath.parse(source), by, { join: choice(flags, "join", ["miter", "round", "bevel"], "miter") }).toString();
+          return { data: path, text: path };
+        },
+      },
       clip: {
         usage: "vector clip <clip.json>",
         about: "Describe a vector clip and what in it cannot be shown",
@@ -382,7 +404,7 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
     about: "Turn a scene module into files, the same bytes every time",
     actions: {
       gif: {
-        usage: "export gif <scene.js> --out file.gif [--fps n] [--duration ms] [--scale n] [--colors n] [--dither 0..1] [--repeat n]",
+        usage: "export gif <scene.js> --out file.gif [--fps n] [--duration ms] [--scale n] [--colors n] [--dither 0..1] [--repeat n] [--shutter 0..1]",
         about: "Write an animated GIF",
         needs: 1,
         flags: [...EXPORT_FLAGS, "colors", "dither", "repeat"],
@@ -396,7 +418,7 @@ export const COMMANDS: Record<string, { about: string; actions: Record<string, A
         },
       },
       frames: {
-        usage: "export frames <scene.js> --out folder [--fps n] [--duration ms] [--scale n]",
+        usage: "export frames <scene.js> --out folder [--fps n] [--duration ms] [--scale n] [--shutter 0..1]",
         about: "Write one PNG per frame",
         needs: 1,
         flags: EXPORT_FLAGS,
